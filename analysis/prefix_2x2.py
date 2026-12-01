@@ -133,8 +133,10 @@ class Data:
             names = [r for r, k in zip(REFS, keep) if k]
             yz = (yy - yy.mean()) / yy.std()
             Xz = (X[:, keep] - X[:, keep].mean(axis=0)) / X[:, keep].std(axis=0)
-            full = _adj_r2(yz, Xz)
+            full, beta = _adj_r2(yz, Xz, return_beta=True)
             out[f"{score}_vpa_total"] = full
+            for r_, b_ in zip(names, beta):          # 전체 모형의 표준화 계수 β
+                out[f"{score}_vpa_beta_{r_}"] = b_
             for i, r in enumerate(names):
                 out[f"{score}_vpa_unique_{r}"] = full - _adj_r2(yz, np.delete(Xz, i, axis=1))
             # VPA (시나리오 내 평균 제거 = within-trajectory). 시나리오 안에서 상수인 레퍼런스(TrueBelief belief)는 빠짐
@@ -147,8 +149,10 @@ class Data:
             names = [r for r, k in zip(REFS, keep) if k]
             yz = (yc - yc.mean()) / yc.std()
             Xz = (Xc[:, keep] - Xc[:, keep].mean(axis=0)) / Xc[:, keep].std(axis=0)
-            full = _adj_r2(yz, Xz)
+            full, beta = _adj_r2(yz, Xz, return_beta=True)
             out[f"{score}_wvpa_total"] = full
+            for r_, b_ in zip(names, beta):          # 전체 모형의 표준화 계수 β
+                out[f"{score}_wvpa_beta_{r_}"] = b_
             for r in REFS:
                 out[f"{score}_wvpa_unique_{r}"] = np.nan
             for i, r in enumerate(names):
@@ -165,8 +169,10 @@ class Data:
             names = [r for r, k in zip(REFS, keep) if k]
             yz = (yb - yb.mean()) / yb.std()
             Xz = (Xb[:, keep] - Xb[:, keep].mean(axis=0)) / Xb[:, keep].std(axis=0)
-            full = _adj_r2(yz, Xz)
+            full, beta = _adj_r2(yz, Xz, return_beta=True)
             out[f"{score}_bvpa_total"] = full
+            for r_, b_ in zip(names, beta):          # 전체 모형의 표준화 계수 β
+                out[f"{score}_bvpa_beta_{r_}"] = b_
             for i, r in enumerate(names):
                 out[f"{score}_bvpa_unique_{r}"] = full - _adj_r2(yz, np.delete(Xz, i, axis=1))
             # 마지막 스텝 vs 사람 / BToM End-step
@@ -397,46 +403,97 @@ def plot_summary(per_model, models, out, with_update=False, con=None):
     print(f"✅ saved: {out}")
 
 
-def plot_vpa(per_model, models, out, prefix="vpa", title="Prefix-step VPA"):
-    colors = {"btom": "#E0A93B", "truebelief": "#6AA9C9", "nocost": "#8FBF7F", "motionheuristic": "#B8969A"}
-    labs = [m[0] for m in models]
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4.6), sharey=True)
-    w = 0.2
-    for ax, score in zip(axes, ("desire", "belief")):          # desire 먼저 (논문 순서)
-        for j, r in enumerate(REFS):
-            for i, lab in enumerate(labs):
-                row = per_model[(per_model.model == lab) & (per_model.metric == f"{score}_{prefix}_unique_{r}")]
-                x = j + (i - 1.5) * w
-                if row.empty or np.isnan(row.iloc[0].value):
-                    if i == 0:
-                        ax.text(j, 0.01, "n/a\n(constant within\ntrajectory)", ha="center", va="bottom", fontsize=8,
-                                color="#777777")
-                    continue
-                row = row.iloc[0]
-                tier = models[i][2]
-                ax.bar(x, row.value, w * 0.9, color=colors[r], edgecolor=C_BETTER if tier == "better" else C_WORSE,
-                       lw=1.6, hatch=None if models[i][1] == models[0][1] else "///")
-                ax.errorbar(x, row.value, yerr=[[row.value - row.ci_low], [row.ci_high - row.value]], color="#333333",
-                            lw=1, capsize=2)
-        ax.set_xticks(range(len(REFS)))
-        ax.set_xticklabels([REF_NAMES[r] for r in REFS])
-        ax.axhline(0, color="#333333", lw=0.8)
-        ax.set_title(f"{score.capitalize()}: unique adjusted R²", fontsize=10)
-        ax.grid(axis="y", color="#EEEEEE", lw=0.6)
-        for s in ("top", "right"):
-            ax.spines[s].set_visible(False)
-    axes[0].set_ylabel("Unique adj. R² (95% CI)")
-    import matplotlib.patches as mpatches
-    f0 = models[0][1]
-    f1 = [f for _, f, _ in models if f != f0][0]
-    h = [mpatches.Patch(facecolor="#CCCCCC", edgecolor="#555555", label=f"{f0} (solid)"),
-         mpatches.Patch(facecolor="#CCCCCC", edgecolor="#555555", hatch="///", label=f"{f1} (hatched)")]
-    h += [mpatches.Patch(facecolor="white", edgecolor=C_BETTER, lw=1.6, label="Better (outline)"),
-          mpatches.Patch(facecolor="white", edgecolor=C_WORSE, lw=1.6, label="Worse (outline)")]
-    fig.legend(handles=h, loc="lower center", ncol=6, frameon=False, fontsize=8.5)
-    fig.suptitle(f"{title} (bars in order: " + ", ".join(labs) + ")", fontsize=11)
-    fig.tight_layout(rect=(0, 0.07, 1, 0.94))
-    fig.savefig(out, dpi=200)
+def plot_vpa(per_model, models, out, prefix="vpa", title=None):
+    """End-step VPA(vpa_plot.draw_vpa)와 같은 구성: 가로 막대, 행 = 계열, 열 = Desire / Belief.
+    한 행 안에서 레퍼런스마다 Better(실선 테두리, 진한 채움)와 Worse(점선 테두리, 옅은 채움) 막대를 나란히.
+    막대 끝 = 95% 시나리오 bootstrap CI, 숫자 = 고유 adj. R² (%), 오른쪽 = 전체 모형 β, 행 위 = total adj. R².
+    각 모델에서 고유 R²가 가장 큰 막대는 테두리를 굵게. 색은 End-step과 같은 COLOR_MAP."""
+    from analysis.vpa_plot import COLOR_MAP, REF_NAMES as VREF
+    from matplotlib.patches import Patch
+    fams = list(dict.fromkeys(f for _, f, _ in models))
+    tiers = {f: {t: lab for lab, ff, t in models if ff == f} for f in fams}
+    dims = ["desire", "belief"]
+
+    def get(lab, met):
+        r = per_model[(per_model.model == lab) & (per_model.metric == met)]
+        return (r.value.iloc[0], r.ci_low.iloc[0], r.ci_high.iloc[0]) if len(r) else (np.nan, np.nan, np.nan)
+
+    hi_all = [get(lab, f"{d}_{prefix}_unique_{r}")[2] for lab, _, _ in models for d in dims for r in REFS]
+    hi_all = [v for v in hi_all if np.isfinite(v)]
+    xmax = max(0.5, max(hi_all) + 0.12) if hi_all else 0.5
+    n_ref = len(REFS)
+    bar_h, pair_gap, ref_gap = 0.085, 0.09, 0.215          # 한 행 높이 ≈ n_ref * ref_gap
+    row_h = n_ref * ref_gap + 0.25
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 1.0 + 2.75 * len(fams)))
+    for d, (ax, dim) in enumerate(zip(axes, dims)):
+        for fi, f in enumerate(fams):
+            y_row = (len(fams) - 1 - fi) * row_h
+            best = {}
+            for t in ("better", "worse"):
+                vals = {r: get(tiers[f][t], f"{dim}_{prefix}_unique_{r}")[0] for r in REFS}
+                vals = {k: v for k, v in vals.items() if np.isfinite(v)}
+                best[t] = max(vals, key=vals.get) if vals else None
+            for j, r in enumerate(REFS):
+                y_ref = y_row + ((n_ref - 1) / 2 - j) * ref_gap
+                for t, off in (("better", pair_gap / 2), ("worse", -pair_gap / 2)):
+                    lab = tiers[f][t]
+                    e, lo, hi = get(lab, f"{dim}_{prefix}_unique_{r}")
+                    y = y_ref + off
+                    if not np.isfinite(e):
+                        ax.text(0.005, y, "n/a", va="center", fontsize=7, color="#888888", style="italic")
+                        continue
+                    is_max = (r == best[t] and e > 0)
+                    ax.barh(y, max(e, 0), height=bar_h, color=COLOR_MAP[r], alpha=0.95 if t == "better" else 0.38,
+                            edgecolor="#222222", linewidth=2.0 if is_max else 0.9,
+                            linestyle="-" if t == "better" else (0, (2.5, 1.5)), zorder=3)
+                    xt = max(e, 0)
+                    if np.isfinite(lo):
+                        ax.plot([max(lo, 0), max(hi, 0)], [y, y], color="#222222", lw=0.8, zorder=4)
+                        xt = max(xt, hi)
+                    if e >= 0.01:
+                        ax.text(xt + 0.006, y, f"{e * 100:.1f}%", va="center", fontsize=8.6 if is_max else 7,
+                                fontweight="bold" if is_max else "normal")
+                    bv = get(lab, f"{dim}_{prefix}_beta_{r}")[0]
+                    if np.isfinite(bv):
+                        ax.text(1.02, y, f"β {bv:+.2f}", transform=ax.get_yaxis_transform(), va="center",
+                                fontsize=6.8, color="#C0392B" if bv < 0 else "#555555",
+                                fontweight="bold" if is_max else "normal")
+            top = y_row + (n_ref / 2) * ref_gap + 0.02
+            tb = get(tiers[f]["better"], f"{dim}_{prefix}_total")[0]
+            tw = get(tiers[f]["worse"], f"{dim}_{prefix}_total")[0]
+            ax.text(xmax, top - 0.06, f"total adj. R²  {tiers[f]['better']} {tb:.2f} · {tiers[f]['worse']} {tw:.2f}",
+                    ha="right", va="bottom", fontsize=7.5, color="#666666", style="italic")
+            if fi < len(fams) - 1:
+                ax.axhline(y_row - row_h / 2 + 0.02, color="#DDDDDD", lw=0.8)
+        ax.set_ylim(-row_h / 2 - 0.02, (len(fams) - 0.5) * row_h)
+        ax.set_xlim(0, xmax)
+        ticks = np.arange(0, xmax + 1e-9, 0.1)
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([f"{v:.1f}" for v in ticks], fontsize=9)
+        ax.grid(axis="x", linestyle="--", alpha=0.5)
+        for s_ in ("top", "right"):
+            ax.spines[s_].set_visible(False)
+        ax.set_title(dim.capitalize(), fontsize=16, fontweight="bold", pad=10)
+        ax.set_xlabel("Unique adjusted $R^2$", fontsize=12)
+        if d == 0:
+            ax.set_yticks([(len(fams) - 1 - fi) * row_h for fi in range(len(fams))])
+            ax.set_yticklabels([f"{f}\n{tiers[f]['better']}\nvs {tiers[f]['worse']}" for f in fams], fontsize=11,
+                               fontweight="bold", bbox=dict(boxstyle="round,pad=0.35", fc="#F2F2F2", ec="#999999"))
+            ax.tick_params(axis="y", length=0, pad=10)
+        else:
+            ax.set_yticks([])
+    h = [Patch(facecolor=COLOR_MAP[r], edgecolor="none", label=VREF[r]) for r in REFS]
+    h += [Patch(facecolor="#AAAAAA", alpha=0.95, edgecolor="#222222", linewidth=1.2, label="Better (solid)"),
+          Patch(facecolor="#AAAAAA", alpha=0.38, edgecolor="#222222", linewidth=1.2, linestyle=(0, (2.5, 1.5)),
+                label="Worse (dashed)")]
+    fig.tight_layout(rect=(0, 0.03, 1, 0.88))
+    fig.legend(handles=h, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=len(h), fontsize=10, frameon=True,
+               edgecolor="#CCCCCC")
+    fig.text(0.5, 0.0, "bar = unique adjusted R² (95% scenario-bootstrap CI); β = standardized coefficient in the full "
+             "model; thick outline = largest unique R² for that model", ha="center", fontsize=8, color="#666666")
+    if title:
+        fig.suptitle(title, fontsize=12, y=0.995)
+    fig.savefig(out, dpi=250, bbox_inches="tight")
     plt.close(fig)
     print(f"✅ saved: {out}")
 
