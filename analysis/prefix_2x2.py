@@ -294,6 +294,8 @@ def main():
     plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary_with_update.png"), with_update=True)
     plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "vpa",
              "Prefix-step VPA, raw values")
+    plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_dumbbell.png"), "vpa")
+    plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_scenario_dumbbell.png"), "bvpa")
     plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_within.png"), "wvpa",
              "Prefix-step VPA, within-trajectory (scenario means removed)")
     plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_scenario.png"), "bvpa",
@@ -422,9 +424,9 @@ def plot_vpa(per_model, models, out, prefix="vpa", title=None):
     hi_all = [v for v in hi_all if np.isfinite(v)]
     xmax = max(0.5, max(hi_all) + 0.12) if hi_all else 0.5
     n_ref = len(REFS)
-    bar_h, pair_gap, ref_gap = 0.085, 0.09, 0.215          # 한 행 높이 ≈ n_ref * ref_gap
+    bar_h, pair_gap, ref_gap = 0.085, 0.09, 0.275          # 레퍼런스 묶음 사이 여백 = ref_gap − 2·pair_gap
     row_h = n_ref * ref_gap + 0.25
-    fig, axes = plt.subplots(1, 2, figsize=(11.5, 1.0 + 2.75 * len(fams)))
+    fig, axes = plt.subplots(1, 2, figsize=(11.5, 1.0 + 3.3 * len(fams)))
     for d, (ax, dim) in enumerate(zip(axes, dims)):
         for fi, f in enumerate(fams):
             y_row = (len(fams) - 1 - fi) * row_h
@@ -444,20 +446,20 @@ def plot_vpa(per_model, models, out, prefix="vpa", title=None):
                         continue
                     is_max = (r == best[t] and e > 0)
                     ax.barh(y, max(e, 0), height=bar_h, color=COLOR_MAP[r], alpha=0.95 if t == "better" else 0.38,
-                            edgecolor="#222222", linewidth=2.0 if is_max else 0.9,
+                            edgecolor="#222222", linewidth=1.4 if is_max else 0.8,
                             linestyle="-" if t == "better" else (0, (2.5, 1.5)), zorder=3)
                     xt = max(e, 0)
                     if np.isfinite(lo):
                         ax.plot([max(lo, 0), max(hi, 0)], [y, y], color="#222222", lw=0.8, zorder=4)
                         xt = max(xt, hi)
                     if e >= 0.01:
-                        ax.text(xt + 0.006, y, f"{e * 100:.1f}%", va="center", fontsize=8.6 if is_max else 7,
-                                fontweight="bold" if is_max else "normal")
+                        ax.text(xt + 0.006, y, f"{e * 100:.1f}%", va="center", fontsize=7.8 if is_max else 7,
+                                fontweight="semibold" if is_max else "normal")
                     bv = get(lab, f"{dim}_{prefix}_beta_{r}")[0]
                     if np.isfinite(bv):
                         ax.text(1.02, y, f"β {bv:+.2f}", transform=ax.get_yaxis_transform(), va="center",
                                 fontsize=6.8, color="#C0392B" if bv < 0 else "#555555",
-                                fontweight="bold" if is_max else "normal")
+                                fontweight="semibold" if is_max else "normal")
             top = y_row + (n_ref / 2) * ref_gap + 0.02
             tb = get(tiers[f]["better"], f"{dim}_{prefix}_total")[0]
             tw = get(tiers[f]["worse"], f"{dim}_{prefix}_total")[0]
@@ -493,6 +495,92 @@ def plot_vpa(per_model, models, out, prefix="vpa", title=None):
              "model; thick outline = largest unique R² for that model", ha="center", fontsize=8, color="#666666")
     if title:
         fig.suptitle(title, fontsize=12, y=0.995)
+    fig.savefig(out, dpi=250, bbox_inches="tight")
+    plt.close(fig)
+    print(f"✅ saved: {out}")
+
+
+def plot_vpa_dumbbell(per_model, con, models, out, prefix="vpa", title=None):
+    """Better vs Worse 차이를 직접 보는 VPA 그림.
+    각 차원마다 [dumbbell | Δ] 두 패널. dumbbell: 레퍼런스별 Better(채운 원) – Worse(빈 원)를 선으로 이음.
+    Δ: Better − Worse 고유 adj. R² (paired 시나리오 bootstrap 95% CI, * = CI가 0 제외). 행 = 계열 × 레퍼런스."""
+    from analysis.vpa_plot import COLOR_MAP, REF_NAMES as VREF
+    fams = list(dict.fromkeys(f for _, f, _ in models))
+    tiers = {f: {t: lab for lab, ff, t in models if ff == f} for f in fams}
+
+    def get(lab, met):
+        r = per_model[(per_model.model == lab) & (per_model.metric == met)]
+        return (r.value.iloc[0], r.ci_low.iloc[0], r.ci_high.iloc[0]) if len(r) else (np.nan,) * 3
+
+    def gap(f, met):
+        r = con[(con.metric == met) & (con.contrast == f"gap_{f}")]
+        return (r.value.iloc[0], r.ci_low.iloc[0], r.ci_high.iloc[0], r.p_boot.iloc[0]) if len(r) else (np.nan,) * 4
+
+    ys, ylab, y = {}, [], 0.0
+    for f in fams:
+        for r in REFS:
+            ys[(f, r)] = y
+            ylab.append((y, VREF[r]))
+            y -= 1
+        y -= 0.8                                           # 계열 사이 여백
+    fig = plt.figure(figsize=(13, 0.62 * len(ys) + 2.0))
+    gs = fig.add_gridspec(1, 4, width_ratios=[1.35, 0.75, 1.35, 0.75], wspace=0.12)
+    for d, dim in enumerate(("desire", "belief")):
+        ax, axd = fig.add_subplot(gs[0, 2 * d]), fig.add_subplot(gs[0, 2 * d + 1])
+        for f in fams:
+            for r in REFS:
+                yy = ys[(f, r)]
+                b = get(tiers[f]["better"], f"{dim}_{prefix}_unique_{r}")
+                w = get(tiers[f]["worse"], f"{dim}_{prefix}_unique_{r}")
+                if not (np.isfinite(b[0]) and np.isfinite(w[0])):
+                    ax.text(0.005, yy, "n/a", va="center", fontsize=8, color="#888888", style="italic")
+                    continue
+                c = COLOR_MAP[r]
+                ax.plot([w[0], b[0]], [yy, yy], color=c, lw=3, alpha=0.45, zorder=2, solid_capstyle="round")
+                for (e, lo, hi), filled, dy in ((b, True, 0.13), (w, False, -0.13)):
+                    ax.plot([lo, hi], [yy + dy] * 2, color=c, lw=1.0, alpha=0.8, zorder=2)
+                    ax.plot(e, yy + dy, "o", ms=9, mfc=c if filled else "white", mec=c, mew=1.8, zorder=3)
+                g = gap(f, f"{dim}_{prefix}_unique_{r}")
+                col = c if g[3] < 0.05 else "#BBBBBB"
+                axd.plot([g[1], g[2]], [yy, yy], color=col, lw=2, zorder=2)
+                axd.plot(g[0], yy, "D", ms=7, color=col, mec="white", mew=0.8, zorder=3)
+                axd.text(0.98, yy, f"{g[0]:+.2f}{'*' if g[3] < 0.05 else ''}", transform=axd.get_yaxis_transform(),
+                         ha="right", va="center", fontsize=8.5, color="#222222" if g[3] < 0.05 else "#999999",
+                         fontweight="semibold" if g[3] < 0.05 else "normal")
+        for a in (ax, axd):
+            for f in fams[1:]:
+                a.axhline(ys[(f, REFS[0])] + 0.9, color="#DDDDDD", lw=0.8)
+            a.set_ylim(min(ys.values()) - 0.7, 0.7)
+            a.grid(axis="x", linestyle="--", alpha=0.5)
+            for s_ in ("top", "right"):
+                a.spines[s_].set_visible(False)
+            a.set_yticks([])
+        axd.axvline(0, color="#333333", lw=0.9)
+        lim = max(abs(v) for f in fams for r in REFS
+                  for v in gap(f, f"{dim}_{prefix}_unique_{r}")[1:3] if np.isfinite(v)) + 0.03
+        axd.set_xlim(-lim, lim * 1.9)                      # 오른쪽에 Δ 숫자 자리
+        ax.set_xlim(-0.01, max(0.3, ax.get_xlim()[1]))
+        ax.set_xlabel("Unique adjusted $R^2$", fontsize=11)
+        axd.set_xlabel("Better − Worse", fontsize=11)
+        ax.set_title(dim.capitalize(), fontsize=15, fontweight="bold", loc="left", pad=10)
+        axd.set_title("Δ (95% CI)", fontsize=10.5, pad=10)
+        if d == 0:
+            ax.set_yticks([v for v, _ in ylab])
+            ax.set_yticklabels([t for _, t in ylab], fontsize=10)
+            ax.tick_params(axis="y", length=0)
+            for f in fams:
+                top = ys[(f, REFS[0])]
+                ax.annotate(f"{f}\n{tiers[f]['better']} ● vs {tiers[f]['worse']} ○", xy=(0, top + 0.55),
+                            xycoords=("axes fraction", "data"), xytext=(-8, 0), textcoords="offset points",
+                            ha="right", va="center", fontsize=10.5, fontweight="bold")
+    import matplotlib.lines as mlines
+    h = [mlines.Line2D([], [], marker="o", ls="None", ms=9, mfc="#777777", mec="#777777", label="Better"),
+         mlines.Line2D([], [], marker="o", ls="None", ms=9, mfc="white", mec="#777777", mew=1.8, label="Worse"),
+         mlines.Line2D([], [], marker="D", ls="None", ms=7, color="#777777", label="Δ, CI excl. 0 (*)"),
+         mlines.Line2D([], [], marker="D", ls="None", ms=7, color="#BBBBBB", label="Δ, n.s.")]
+    fig.legend(handles=h, loc="upper center", ncol=4, frameon=False, fontsize=10, bbox_to_anchor=(0.5, 1.0))
+    if title:
+        fig.suptitle(title, fontsize=12, y=1.04)
     fig.savefig(out, dpi=250, bbox_inches="tight")
     plt.close(fig)
     print(f"✅ saved: {out}")
