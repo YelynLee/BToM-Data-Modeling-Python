@@ -85,18 +85,19 @@ def bars(ax, model, human, se, labels, desire):
     ax.bar(x + w / 2, human - base, w, bottom=base, color=C_HUMAN, label="Human")
     ax.errorbar(x + w / 2, human, yerr=se, fmt="none", ecolor="black", elinewidth=1, capsize=2.5)
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=11)
+    ax.set_xticklabels(labels, fontsize=13)
+    ax.tick_params(axis="y", labelsize=12.5)
     if desire:
         ax.set_ylim(1, 7)
         ax.set_yticks([1, 4, 7])
-        ax.set_ylabel("Utility", fontsize=11)
-        ax.set_xlabel("Desire", fontsize=11)
+        ax.set_ylabel("Utility", fontsize=14)
+        ax.set_xlabel("Desire", fontsize=14)
     else:
         ax.set_ylim(0, 1)
         ax.set_yticks([0, 0.5, 1])
         ax.set_yticklabels(["0", "0.5", "1"])
-        ax.set_ylabel("Probability", fontsize=11)
-        ax.set_xlabel("Belief", fontsize=11)
+        ax.set_ylabel("Probability", fontsize=14)
+        ax.set_xlabel("Belief", fontsize=14)
     for s_ in ("top", "right"):
         ax.spines[s_].set_visible(False)
 
@@ -120,8 +121,8 @@ def main():
     b = pickle.load(open(os.path.join(ROOT, REFERENCE_PKL_DIR, "btom", "btom_data.pkl"), "rb"))
 
     n = len(ids)
-    fig = plt.figure(figsize=(3.6 * n, 4.2))
-    gs = fig.add_gridspec(2, 2 * n, height_ratios=[0.62, 1], hspace=0.12, wspace=0.6)
+    fig = plt.figure(figsize=(4.0 * n, 3.6))           # 막대 패널이 가로가 조금 긴 직사각형이 되도록
+    gs = fig.add_gridspec(2, 2 * n, height_ratios=[0.7, 1], hspace=0.18, wspace=0.8)
     for k, sid in enumerate(ids):
         s = sc[sid - 1]
         c = sid - 1
@@ -140,8 +141,8 @@ def main():
         print(f"  belief  BToM {np.round(b['bel_inf_mean_norm'][:, c], 2)}  human {np.round(h['bel_inf_mean_norm'][:, c], 2)}"
               f" ± {np.round(h['bel_inf_se'][:, c], 2)}")
     hd = [Rectangle((0, 0), 1, 1, color=C_MODEL), Rectangle((0, 0), 1, 1, color=C_HUMAN)]
-    fig.legend(hd, ["BToM", "Human (mean ± SE)"], loc="lower center", ncol=2, frameon=False, fontsize=10,
-               bbox_to_anchor=(0.5, -0.1))
+    fig.legend(hd, ["BToM", "Human (mean ± SE)"], loc="lower center", ncol=2, frameon=False, fontsize=12,
+               bbox_to_anchor=(0.5, -0.22))
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     fig.savefig(args.out, dpi=220, bbox_inches="tight")
     plt.close(fig)
