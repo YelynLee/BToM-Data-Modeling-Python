@@ -52,4 +52,7 @@ python analysis/final_step_compare.py --model gemini-2.5-flash  --input "$FLASH"
 python analysis/token_summary.py --input "$OPUS/thinking_off" "$SONNET/thinking_off" "$PRO" "$FLASH" \
     --labels Opus Sonnet Gemini-Pro Gemini-Flash --out "$OUT/tokens.csv"
 
-echo "done -> $OUT"
+echo "== 7. End-step VPA, 같은 2x2 형식 (results/stats/vpa/)"
+python analysis/endstep_vpa_analysis.py --family_2x2 --n_boot "$NBOOT"
+
+echo "done -> $OUT, results/stats/vpa"
