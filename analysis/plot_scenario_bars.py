@@ -4,7 +4,7 @@
 파랑 = BToM (data/btom/btom_data.pkl; 원본 bar_plots1.m의 beta_ind = 5와 같은 값)
 빨강 = 사람 평균 ± SE (data/human/human_data.pkl; desire = des_inf_mean, belief = bel_inf_mean_norm)
 지도 = data/stimuli.mat (scenario{i}.world{world_ind}, path). 시나리오 1–54는 마지막 'finished' 상태를 뺌.
-Desire 막대는 원본처럼 1을 바닥으로 그림 (축 1–7).
+Desire 막대는 원본처럼 1을 바닥으로 그림 (축 1–7). 시나리오 55–78(중간에 멈춘 경로)은 끝점을 네모로 표시.
 
 scenario.condition = [가능한 세계 집합(벽 형태), 실제 세계, 경로 번호]
   세계 1 = 위 오른쪽 자리에 L, 2 = M, 3 = 비어 있음
@@ -69,6 +69,8 @@ def draw_map(ax, s, sid):
             ax.plot(xs[i] + 0.5 * d[0], ys[i] + 0.5 * d[1], marker=MARK[d], color="black", ms=6.5, mfc="white",
                     mew=1.2, zorder=5)
     ax.plot(xs[0], ys[0], "o", color="black", ms=5, zorder=5)
+    if sid > 54:                                           # 중간에 멈춘 경로: 끝점을 네모로 (원본 그림과 같음)
+        ax.plot(xs[-1], ys[-1], "s", color="black", ms=7, zorder=6)
     ax.set_xlim(0.3, W + 0.7)
     ax.set_ylim(0.3, H + 0.7)
     ax.set_aspect("equal")
