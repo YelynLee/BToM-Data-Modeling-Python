@@ -276,7 +276,7 @@ def run_vpa_analysis(condition, exclude_partial, n_boot=2000, seed=0, with_hinds
             continue
         draw_vpa(rows, os.path.join(save_dir, f"vpa_endstep_{tag}_{grp.lower()}.png"), predictors=preds,
                  blocks=blocks, header=grp, header_color=color,
-                 legend_refs=['btom', 'truebelief', 'nocost', 'motionheuristic', 'hindsight'])
+                 legend_refs=['btom', 'truebelief', 'nocost', 'motionheuristic'] + (['hindsight'] if with_hindsight else []))
     allrows = [(DISPLAY.get(m, m), results[m]) for m in LLM_MODELS if m in results]
     csv = os.path.join(save_dir, f"vpa_endstep_{tag}.csv")
     results_to_frame(allrows).to_csv(csv, index=False)

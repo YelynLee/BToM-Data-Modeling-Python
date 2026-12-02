@@ -141,11 +141,11 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
     widths = []
     for i in range(blocks):
         widths += [1] * nc + ([0.55] if i < blocks - 1 else [])
-    fig = plt.figure(figsize=(4.6 * nc * blocks + 1.2 * blocks, 1.75 * per_block + 1.6))
+    fig = plt.figure(figsize=(4.6 * nc * blocks + 1.2 * blocks, 2.15 * per_block + 1.6))
     gs = fig.add_gridspec(1, len(widths), width_ratios=widths, wspace=0.42 if show_beta else 0.18)
     cols = [i for i, w in enumerate(widths) if w == 1]
     axes = [fig.add_subplot(gs[0, c]) for c in cols]
-    bar_h, gap = 0.13, 0.155
+    bar_h, gap = 0.12, 0.19          # 2x2 VPA와 같은 서식: 레퍼런스 막대 사이 여백을 넓힘
     for b, chunk in enumerate(chunks):
         y_pos = np.arange(per_block)[::-1][:len(chunk)]
         for d, dim in enumerate(dims):
@@ -164,19 +164,19 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
                     e, lo, hi = r["unique"][x]
                     is_max = (x == best and e > 0)
                     ax.barh(y0 + off, max(e, 0), height=bar_h, color=COLOR_MAP[x],
-                            edgecolor="black" if is_max else "white", linewidth=1.8 if is_max else 0.5, alpha=0.95)
+                            edgecolor="#222222" if is_max else "white", linewidth=1.4 if is_max else 0.5, alpha=0.95)
                     xt = max(e, 0)
                     if show_ci and np.isfinite(lo):
                         ax.plot([max(lo, 0), max(hi, 0)], [y0 + off] * 2, color="#222222", lw=0.9, zorder=4)
                         xt = max(xt, hi)
                     if e >= 0.01:
-                        ax.text(xt + 0.008, y0 + off, f"{e*100:.1f}%", va="center", fontsize=10 if is_max else 7.5,
-                                fontweight="bold" if is_max else "normal")
+                        ax.text(xt + 0.008, y0 + off, f"{e*100:.1f}%", va="center", fontsize=8.6 if is_max else 7.5,
+                                color="#000000" if is_max else "#333333")
                     if show_beta and x in r["beta"] and np.isfinite(r["beta"][x][0]):
                         bv = r["beta"][x][0]
                         ax.text(1.02, y0 + off, f"β {bv:+.2f}", transform=ax.get_yaxis_transform(), va="center",
-                                fontsize=7.2, color="#C0392B" if bv < 0 else "#555555",
-                                fontweight="bold" if is_max else "normal")
+                                fontsize=7.8 if is_max else 7.2,
+                                color="#C0392B" if bv < 0 else ("#222222" if is_max else "#555555"))
                 if show_total:
                     t = r["total"]
                     ax.text(xmax, y0 + (len(refs) / 2) * gap + 0.02,
@@ -205,7 +205,8 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
                for x in refs_leg]
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0 + 0.32 / (per_block + 1)),
                ncol=len(handles), fontsize=12, frameon=True, edgecolor="#CCCCCC")
-    note = note or "bar = unique adjusted R² (95% scenario-bootstrap CI); β = standardized coefficient in the full model"
+    note = note or ("bar = unique adjusted R² (95% scenario-bootstrap CI); β = standardized coefficient in the full model; "
+                    "dark outline = largest unique R² for that model")
     if title:
         fig.suptitle(title, fontsize=14, y=1.0 + 0.62 / (per_block + 1))
     fig.text(0.5, -0.02 - 0.06 / per_block, note, ha="center", fontsize=8.5, color="#666666")

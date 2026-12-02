@@ -55,4 +55,7 @@ python analysis/token_summary.py --input "$OPUS/thinking_off" "$SONNET/thinking_
 echo "== 7. End-step VPA, 같은 2x2 형식 (results/stats/vpa/)"
 python analysis/endstep_vpa_analysis.py --family_2x2 --n_boot "$NBOOT"
 
+echo "== 8. End-step VPA, 원래 그림 (Worse 6개 = Fig 4b, Better 4개 = Fig S3; 같은 서식) (results/stats/vpa/)"
+python analysis/endstep_vpa_analysis.py --n_boot "$NBOOT"
+
 echo "done -> $OUT, results/stats/vpa"
