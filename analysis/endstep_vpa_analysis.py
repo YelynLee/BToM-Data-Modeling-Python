@@ -283,6 +283,87 @@ def run_vpa_analysis(condition, exclude_partial, n_boot=2000, seed=0, with_hinds
     print(f"💾 {csv}")
 
 
+FAMILY_2X2 = [("Opus", "Claude", "better", "claude-opus-4-6"), ("Sonnet", "Claude", "worse", "claude-sonnet-4-6"),
+              ("Gemini-Pro", "Gemini", "better", "gemini-2.5-pro"), ("Gemini-Flash", "Gemini", "worse", "gemini-2.5-flash")]
+
+
+def run_vpa_2x2(condition, exclude_partial, n_boot=2000, seed=0, out_dir=None, pairs=FAMILY_2X2):
+    """Prefix-step 2x2와 같은 형식의 End-step VPA: 계열별 Better(실선) vs Worse(점선) 막대 그림 + dumbbell/Δ 그림.
+    네 모델에 같은 시나리오 리샘플을 적용(paired)해 Better − Worse 차이의 CI도 계산."""
+    from analysis.vpa_plot import vpa_point
+    from analysis.prefix_2x2 import plot_vpa, plot_vpa_dumbbell
+
+    valid_mask = get_valid_indices(exclude_partial=exclude_partial)
+    scen_ids = np.where(valid_mask)[0] + 1
+    refs = ['btom', 'truebelief', 'nocost', 'motionheuristic']
+    ref_data = {r: load_pickle_safe(os.path.join(REFERENCE_PKL_DIR, r, f"{r}_data.pkl")) for r in refs}
+    keys = {'desire': 'des_inf_mean', 'belief': 'bel_inf_mean_norm'}
+    print(f"🚀 End-step VPA 2x2 [{condition} | {len(scen_ids)} scenarios | paired bootstrap {n_boot}]")
+
+    Y, X, scen = {}, {}, None
+    for lab, fam, tier, model in pairs:
+        d = load_pickle_safe(os.path.join(BASE_RESULTS_DIR, model, condition, "model_data.pkl"))
+        if d is None:
+            raise FileNotFoundError(f"results/{model}/{condition}/model_data.pkl")
+        for dim, key in keys.items():
+            Y[(lab, dim)] = extract_flat_data(d, valid_mask, key)
+            if dim not in X:
+                X[dim] = np.column_stack([extract_flat_data(ref_data[r], valid_mask, key) for r in refs])
+                scen = np.tile(scen_ids, d[key].shape[0])
+
+    def flat(res, lab, dim):
+        out = {}
+        if res is None:
+            return out
+        out[f"{dim}_vpa_total"] = res["total"]
+        for r in refs:
+            out[f"{dim}_vpa_unique_{r}"] = res["unique"].get(r, np.nan)
+            out[f"{dim}_vpa_beta_{r}"] = res["beta"].get(r, np.nan)
+        return out
+
+    def all_models(pick):
+        return {lab: {k: v for dim in keys for k, v in
+                      flat(vpa_point(Y[(lab, dim)][pick], X[dim][pick], refs), lab, dim).items()}
+                for lab, _, _, _ in pairs}
+
+    est = all_models(np.arange(len(scen)))
+    rng = np.random.default_rng(seed)
+    uniq = np.unique(scen)
+    idx_of = {s: np.where(scen == s)[0] for s in uniq}
+    boots = [all_models(np.concatenate([idx_of[s] for s in rng.choice(uniq, len(uniq))])) for _ in range(n_boot)]
+
+    rec, crec = [], []
+    for lab, fam, tier, _ in pairs:
+        for k, v in est[lab].items():
+            b = np.array([bb[lab].get(k, np.nan) for bb in boots], float)
+            lo, hi = np.nanpercentile(b, [2.5, 97.5])
+            rec.append(dict(model=lab, family=fam, tier=tier, metric=k, value=v, ci_low=lo, ci_high=hi))
+    fams = {}
+    for lab, fam, tier, _ in pairs:
+        fams.setdefault(fam, {})[tier] = lab
+    for fam, t in fams.items():
+        for k in est[t["better"]]:
+            g = est[t["better"]][k] - est[t["worse"]][k]
+            b = np.array([bb[t["better"]].get(k, np.nan) - bb[t["worse"]].get(k, np.nan) for bb in boots], float)
+            b = b[np.isfinite(b)]
+            lo, hi = np.percentile(b, [2.5, 97.5])
+            p = min(1.0, 2 * min((b <= 0).mean(), (b >= 0).mean()))
+            crec.append(dict(metric=k, contrast=f"gap_{fam}", value=g, ci_low=lo, ci_high=hi, p_boot=p))
+    per_model, con = pd.DataFrame(rec), pd.DataFrame(crec)
+
+    save_dir = out_dir or os.path.join(parent_dir, "results", "stats", "vpa")
+    os.makedirs(save_dir, exist_ok=True)
+    models = [(lab, fam, tier) for lab, fam, tier, _ in pairs]
+    plot_vpa(per_model, models, os.path.join(save_dir, f"vpa_endstep_{condition}_2x2.png"), "vpa", "End-step VPA")
+    plot_vpa_dumbbell(per_model, con, models, os.path.join(save_dir, f"vpa_endstep_{condition}_2x2_dumbbell.png"), "vpa")
+    per_model.to_csv(os.path.join(save_dir, f"vpa_endstep_{condition}_2x2_metrics.csv"), index=False)
+    con.to_csv(os.path.join(save_dir, f"vpa_endstep_{condition}_2x2_contrasts.csv"), index=False)
+    t = con[con.metric.str.contains("unique|total")].copy()
+    t["s"] = t.value.round(3).astype(str) + " [" + t.ci_low.round(3).astype(str) + ", " + t.ci_high.round(3).astype(str) + "]" \
+        + np.where(t.p_boot < 0.05, "*", "")
+    print(t.pivot(index="metric", columns="contrast", values="s").to_string())
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="End-step VPA (Fig 4b: Worse, Fig S3: Better) with CI, beta, total R2.")
     parser.add_argument("--condition", type=str, default="vanilla", help="Experiment condition")
@@ -291,5 +372,10 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--with_hindsight", action="store_true", help="belief에 Hindsight 예측변수 추가 (논문은 제외)")
     parser.add_argument("--out_dir", default=None)
+    parser.add_argument("--family_2x2", action="store_true",
+                        help="Prefix-step 2x2와 같은 형식(Opus/Sonnet, Gemini-Pro/Flash; Better 실선 vs Worse 점선 + dumbbell)만 그림")
     args = parser.parse_args()
-    run_vpa_analysis(args.condition, args.exclude_partial, args.n_boot, args.seed, args.with_hindsight, args.out_dir)
+    if args.family_2x2:
+        run_vpa_2x2(args.condition, args.exclude_partial, args.n_boot, args.seed, args.out_dir)
+    else:
+        run_vpa_analysis(args.condition, args.exclude_partial, args.n_boot, args.seed, args.with_hindsight, args.out_dir)

@@ -453,13 +453,12 @@ def plot_vpa(per_model, models, out, prefix="vpa", title=None):
                         ax.plot([max(lo, 0), max(hi, 0)], [y, y], color="#222222", lw=0.8, zorder=4)
                         xt = max(xt, hi)
                     if e >= 0.01:
-                        ax.text(xt + 0.006, y, f"{e * 100:.1f}%", va="center", fontsize=7.8 if is_max else 7,
-                                fontweight="semibold" if is_max else "normal")
+                        ax.text(xt + 0.006, y, f"{e * 100:.1f}%", va="center", fontsize=8.2 if is_max else 7,
+                                color="#000000" if is_max else "#333333")
                     bv = get(lab, f"{dim}_{prefix}_beta_{r}")[0]
                     if np.isfinite(bv):
                         ax.text(1.02, y, f"β {bv:+.2f}", transform=ax.get_yaxis_transform(), va="center",
-                                fontsize=6.8, color="#C0392B" if bv < 0 else "#555555",
-                                fontweight="semibold" if is_max else "normal")
+                                fontsize=7.4 if is_max else 6.8, color="#C0392B" if bv < 0 else ("#222222" if is_max else "#555555"))
             top = y_row + (n_ref / 2) * ref_gap + 0.02
             tb = get(tiers[f]["better"], f"{dim}_{prefix}_total")[0]
             tw = get(tiers[f]["worse"], f"{dim}_{prefix}_total")[0]
@@ -545,8 +544,8 @@ def plot_vpa_dumbbell(per_model, con, models, out, prefix="vpa", title=None):
                 axd.plot([g[1], g[2]], [yy, yy], color=col, lw=2, zorder=2)
                 axd.plot(g[0], yy, "D", ms=7, color=col, mec="white", mew=0.8, zorder=3)
                 axd.text(0.98, yy, f"{g[0]:+.2f}{'*' if g[3] < 0.05 else ''}", transform=axd.get_yaxis_transform(),
-                         ha="right", va="center", fontsize=8.5, color="#222222" if g[3] < 0.05 else "#999999",
-                         fontweight="semibold" if g[3] < 0.05 else "normal")
+                         ha="right", va="center", fontsize=8.8 if g[3] < 0.05 else 8.2,
+                         color="#111111" if g[3] < 0.05 else "#999999")
         for a in (ax, axd):
             for f in fams[1:]:
                 a.axhline(ys[(f, REFS[0])] + 0.9, color="#DDDDDD", lw=0.8)
