@@ -247,7 +247,7 @@ def main():
     n_sc = data[any_lab]["desire"]["scenario_id"].nunique()
     fam_names = list(fams)
 
-    fig = plt.figure(figsize=(12.5, 3.3 * (1 + len(fam_names)) + 1.2))
+    fig = plt.figure(figsize=(10.0, 3.3 * (1 + len(fam_names)) + 1.2))
     gs = GridSpec(1 + len(fam_names), 2, figure=fig, wspace=0.22, hspace=0.5, bottom=0.08)
     rows = ["BToM"] + fam_names
     upd = {}
@@ -264,7 +264,6 @@ def main():
                     x, y = phase_mean(m, col)
                     ax.plot(x, y, color=cfg["colors"][o], lw=2.6, marker="o", ms=5, mec="white", mew=1, zorder=3)
                     items.append((y[-1], cfg["names"][o], {"color": "#333333"}))
-                place_labels(ax, items, x[-1] + 0.15, gap)
             else:
                 lb, lw_ = fams[rname]["better"], fams[rname]["worse"]
                 mb, mw = data[lb][score], data[lw_][score]
@@ -297,20 +296,17 @@ def main():
                             mec="white", mew=1, alpha=a, zorder=4 if is_key else 3)
                     ax.plot(xw, yw, color=color, lw=2.0 if is_key else 1.4, ls=(0, (4, 1.6)), marker="o",
                             ms=5 if is_key else 3.5, mfc="white", mec=color, mew=1.2, alpha=a, zorder=4 if is_key else 3)
-                    if is_key:
-                        place_labels(ax, [(yb[-1], f"{cfg['names'][o]} ({lb.replace('Gemini-', '')})", {"color": "#222222", "fontweight": "bold"}),
-                                          (yw[-1], f"{cfg['names'][o]} ({lw_.replace('Gemini-', '')})", {"color": "#222222"})],
-                                     xb[-1] + 0.15, gap)
                 upd[(rname, score)] = {t: update_r(data[fams[rname][t]][score], score, args.n_boot, rng)
                                        for t in ("better", "worse")}
             for k in labels_x:
                 ax.axvline(k, color="#CCCCCC", ls="--", lw=0.6, zorder=0)
             ax.set_xticks([k + 0.5 for k in labels_x])
-            ax.set_xlim(0, max(labels_x) + 2.3)
+            ax.set_xlim(0, max(labels_x) + 1)                  # 선 끝 이름표 없음 (범례로 대체)
             ax.set_ylim(*cfg["ylim"])
             if score == "desire":
                 ax.set_yticks(range(1, 8))
-            ax.set_xticklabels([labels_x[k] for k in labels_x], rotation=30, ha="right", fontsize=9)
+            ax.set_xticklabels([labels_x[k] for k in labels_x], rotation=55, ha="right", rotation_mode="anchor",
+                               fontsize=9)
             if r > 0:
                 for ph_, k_, n_ in onsets[(rname, score)][3]["marks"]:
                     xm = ph_[1] if len(ph_) == 2 else ph_[0] + 0.5      # 경계면 경계 위치, 아니면 phase 중앙
@@ -324,26 +320,32 @@ def main():
                         t.set_fontsize(9.8)
             ax.set_ylabel({"desire": "Desire (1–7)", "belief": "Belief (probability)"}[score], fontsize=9.5)
             ax.grid(axis="y", color="#F0F0F0", lw=0.6)
-            for s in ("top", "right"):
-                ax.spines[s].set_visible(False)
+            for s_ in ax.spines.values():                      # 패널마다 네 변 테두리 (Fig 5a와 같음)
+                s_.set_visible(True)
+                s_.set_color("0.2")
+                s_.set_linewidth(1.0)
             if r == 0:
                 ax.set_title(score.capitalize(), fontsize=14, fontweight="bold", pad=16)
             if c == 0:
-                sub = "" if r == 0 else f"\n{fams[rname]['better']} vs {fams[rname]['worse']}"
+                short = lambda n: n.replace("Gemini-", "")
+                sub = "" if r == 0 else f"\n{short(fams[rname]['better'])} vs {short(fams[rname]['worse'])}"
                 ax.annotate(rname + sub, xy=(0, 0.5), xycoords="axes fraction", xytext=(-48, 0),
                             textcoords="offset points", ha="right", va="center", fontsize=12.5,
                             fontweight="bold", linespacing=1.4)
 
 
     # 범례와 설명 (그림 아래). update r은 그림에서 빼고 _update.csv에만 저장
-    h = [mlines.Line2D([], [], color="#444444", lw=2.6, marker="o", ms=5, label="Better (solid)"),
-         mlines.Line2D([], [], color="#444444", lw=1.9, ls=(0, (4, 1.6)), marker="o", ms=4.5, mfc="white",
-                       label="Worse (dashed)"),
-         mlines.Line2D([], [], color="#777777", lw=1.4, ls=(0, (3, 2)), label="BToM (key option)"),
-         mpatches.Patch(color="#ACCB20", alpha=0.3, label="Better − Worse gap (key option)")]
-    fig.legend(handles=h, loc="upper center", ncol=4, frameon=False, fontsize=10, bbox_to_anchor=(0.5, 0.025))
-    fig.text(0.5, -0.012, "Bold phase label = where the Better − Worse gap first widens the most (step level; modal "
-             "location across scenarios, share k/n shown above the axis; both phases if the jump spans their boundary)",
+    dc = SCORES["desire"]
+    h = [mlines.Line2D([], [], color=dc["colors"][o], lw=2.6, marker="o", ms=5, label=dc["names"][o])
+         for o in dc["options"]]
+    h += [mlines.Line2D([], [], color="#444444", lw=2.6, marker="o", ms=5, label="Better"),
+          mlines.Line2D([], [], color="#444444", lw=1.9, ls=(0, (4, 1.6)), marker="o", ms=4.5, mfc="white",
+                        label="Worse"),
+          mlines.Line2D([], [], color="#777777", lw=1.4, ls=(0, (3, 2)), label="BToM")]
+    fig.legend(handles=h, loc="upper center", ncol=len(h), frameon=True, framealpha=1.0, edgecolor="0.75",
+               fontsize=10, bbox_to_anchor=(0.5, 0.0), handlelength=2.6, columnspacing=1.4)
+    fig.text(0.5, -0.045, "Bold phase label = where the Better − Worse gap first widens the most (step level; modal location "
+             "across scenarios,\nshare k/n shown above the axis; both phases if the jump spans their boundary)",
              ha="center", va="top", fontsize=9, color="#444444")
 
     fig.suptitle(f"{GROUP_TITLES.get(gid, f'Group {gid}')}: Prefix-step judgments by phase "
