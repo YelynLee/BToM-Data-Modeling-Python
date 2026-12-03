@@ -17,7 +17,7 @@ from matplotlib.lines import Line2D
 
 REF_ORDER = ["btom", "truebelief", "nocost", "motionheuristic", "hindsight"]
 COLOR_MAP = {"btom": "#E63946", "truebelief": "#F5A623", "nocost": "#DC91EB",
-             "motionheuristic": "#B8969A", "hindsight": "#747ED2"}
+             "motionheuristic": "#8A5526", "hindsight": "#747ED2"}
 REF_NAMES = {"btom": "BToM", "truebelief": "TrueBelief", "nocost": "NoCost",
              "motionheuristic": "MotionHeuristic", "hindsight": "Hindsight"}
 
