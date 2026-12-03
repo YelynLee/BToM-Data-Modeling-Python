@@ -266,8 +266,10 @@ def plot_grouped(df, out_path, show_alt=True, family_labels=False, highlight=Non
         ax.set_title(dim.capitalize(), fontsize=FS_TITLE, fontweight='bold', pad=12)
         ax.tick_params(axis='x', labelsize=FS_TICK)
         ax.grid(axis='x', ls=':', alpha=0.5, zorder=0)
-        for s_ in ('top', 'right'):
-            ax.spines[s_].set_visible(False)
+        for s_ in ax.spines.values():                      # 패널마다 네 변 테두리 (기존 Fig S1과 같음)
+            s_.set_visible(True)
+            s_.set_color('0.2')
+            s_.set_linewidth(1.0)
     axes[0].set_yticks(list(ypos.values()))
     axes[0].set_yticklabels([DISPLAY.get(m, m) for m in ypos], fontsize=FS_YT)
     axes[0].tick_params(axis='y', length=0)
