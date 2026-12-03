@@ -141,8 +141,11 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
     widths = []
     for i in range(blocks):
         widths += [1] * nc + ([0.55] if i < blocks - 1 else [])
-    fig = plt.figure(figsize=(4.6 * nc * blocks + 1.2 * blocks, 2.15 * per_block + 1.6))
-    gs = fig.add_gridspec(1, len(widths), width_ratios=widths, wspace=0.42 if show_beta else 0.18)
+    H = 2.15 * per_block + 1.6
+    fig = plt.figure(figsize=(4.6 * nc * blocks + 1.2 * blocks, H))
+    # 위·아래 여백을 인치로 고정 (행 수와 무관하게 범례–제목 간격이 같도록)
+    gs = fig.add_gridspec(1, len(widths), width_ratios=widths, wspace=0.42 if show_beta else 0.18,
+                          top=1 - 1.25 / H, bottom=0.75 / H)
     cols = [i for i, w in enumerate(widths) if w == 1]
     axes = [fig.add_subplot(gs[0, c]) for c in cols]
     bar_h, gap = 0.08, 0.19          # 얇은 막대 + 레퍼런스 막대 사이 여백
@@ -203,15 +206,15 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
                                if any(x in (bd.get(dm) or {}).get("unique", {}) for _, bd in rows for dm in dims)]
     handles = [Line2D([0], [0], marker="s", color="w", markerfacecolor=COLOR_MAP[x], markersize=14, label=REF_NAMES[x])
                for x in refs_leg]
-    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0 + 0.32 / (per_block + 1)),
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0 - 0.05 / H),
                ncol=len(handles), fontsize=12, frameon=True, edgecolor="#CCCCCC")
     note = note or ("bar = unique adjusted R² (95% scenario-bootstrap CI); dark outline and label = largest unique R² "
                     "for that model" + ("; β = standardized coefficient in the full model" if show_beta else ""))
     if title:
-        fig.suptitle(title, fontsize=14, y=1.0 + 0.62 / (per_block + 1))
-    fig.text(0.5, -0.02 - 0.06 / per_block, note, ha="center", fontsize=8.5, color="#666666")
+        fig.suptitle(title, fontsize=14, y=1.0 + 0.35 / H)
+    fig.text(0.5, 0.05 / H, note, ha="center", va="bottom", fontsize=8.5, color="#666666")
     if header:
-        fig.text(0.02, 0.97, header, fontsize=15, fontweight="bold", color="white",
+        fig.text(0.02, 1 - 0.55 / H, header, fontsize=15, fontweight="bold", color="white",
                  bbox=dict(boxstyle="round,pad=0.4", fc=header_color, ec="none"))
     fig.savefig(out_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)

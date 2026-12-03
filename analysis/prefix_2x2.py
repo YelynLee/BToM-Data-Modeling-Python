@@ -292,7 +292,9 @@ def main():
 
     plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary.png"), con=con)
     plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary_with_update.png"), with_update=True)
-    plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "vpa",
+    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "vpa")
+    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_scenario_rows.png"), "bvpa")
+    plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_paired.png"), "vpa",
              "Prefix-step VPA, raw values")
     plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_dumbbell.png"), "vpa")
     plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_scenario_dumbbell.png"), "bvpa")
@@ -585,6 +587,35 @@ def plot_vpa_dumbbell(per_model, con, models, out, prefix="vpa", title=None):
     fig.savefig(out, dpi=250, bbox_inches="tight")
     plt.close(fig)
     print(f"✅ saved: {out}")
+
+
+def plot_vpa_rows(per_model, models, out, prefix="vpa", order=None, title=None):
+    """End-step VPA(vpa_plot.draw_vpa)와 같은 그림: 행 = 모델 하나씩 (기본 순서: 계열별 Better, Worse).
+    Better / Worse 묶음 없음. 숫자 표시와 β / total 생략도 End-step과 같음."""
+    from analysis.vpa_plot import draw_vpa
+    names = {"Opus": "Claude-4.6-Opus", "Sonnet": "Claude-4.6-Sonnet",
+             "Gemini-Pro": "Gemini-2.5-Pro", "Gemini-Flash": "Gemini-2.5-Flash"}
+    if order is None:
+        fams = list(dict.fromkeys(f for _, f, _ in models))
+        order = [lab for f in fams for t in ("better", "worse") for lab, ff, tt in models if ff == f and tt == t]
+
+    def tri(lab, met):
+        r = per_model[(per_model.model == lab) & (per_model.metric == met)]
+        return (r.value.iloc[0], r.ci_low.iloc[0], r.ci_high.iloc[0]) if len(r) else (np.nan,) * 3
+
+    rows = []
+    for lab in order:
+        res = {}
+        for dim, col in (("desire", "Desire"), ("belief", "Belief")):
+            u = {r: tri(lab, f"{dim}_{prefix}_unique_{r}") for r in REFS}
+            res[col] = {"total": tri(lab, f"{dim}_{prefix}_total"),
+                        "unique": {r: v for r, v in u.items() if np.isfinite(v[0])},
+                        "beta": {r: (tri(lab, f"{dim}_{prefix}_beta_{r}")[0], np.nan, np.nan) for r in REFS}}
+        rows.append((names.get(lab, lab), res))
+    hi = [v[2] for _, res in rows for r in res.values() for v in r["unique"].values() if np.isfinite(v[2])]
+    xmax = max(0.3, np.ceil((max(hi) + 0.08) * 10) / 10) if hi else 0.5
+    draw_vpa(rows, out, predictors={"Desire": REFS, "Belief": REFS}, blocks=1, title=title, xmax=xmax,
+             legend_refs=list(REFS))
 
 
 if __name__ == "__main__":

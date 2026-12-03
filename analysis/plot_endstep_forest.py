@@ -166,7 +166,7 @@ def plot(df, out_path, show_rmse=True):
 
         # label entirely to the LEFT of the dashed line
         ax.text(BENCHMARK[dim] - 0.025, 0.62,
-                f'human–BToM ({BENCHMARK[dim]:.2f})',
+                f'Human–BToM ({BENCHMARK[dim]:.2f})',
                 color='#D1495B', fontsize=FS_TICK - 1,
                 ha='right', va='center', fontweight='bold')
 
@@ -243,7 +243,7 @@ def plot_grouped(df, out_path, show_alt=True, family_labels=False, highlight=Non
     for ax, dim in zip(axes, ['desire', 'belief']):
         ax.axvline(0, color='k', lw=0.9, alpha=0.5, zorder=1)
         ax.axvline(BENCHMARK[dim], color='#D1495B', ls='--', lw=1.8, zorder=2)
-        ax.text(BENCHMARK[dim] - 0.02, max(ypos.values()) + 1.25, f'human–BToM ({BENCHMARK[dim]:.2f})',
+        ax.text(BENCHMARK[dim] - 0.02, max(ypos.values()) + 1.25, f'Human–BToM ({BENCHMARK[dim]:.2f})',
                 color='#D1495B', fontsize=FS_TICK - 1, ha='right', va='center', fontweight='bold')
         for _, row in df.iterrows():
             m, yy = row['model'], ypos[row['model']]
@@ -282,15 +282,22 @@ def plot_grouped(df, out_path, show_alt=True, family_labels=False, highlight=Non
             t.set_color(FAMILY_COLOR[family(m)])
             t.set_fontweight('semibold')
     axes[0].set_ylim(min(ypos.values()) - 0.8, max(ypos.values()) + 1.7)
+    # 범례: 오른쪽에 세로로 쌓고 옅은 회색 상자로 묶음 (기존 Fig S1과 같은 방식)
     handles = [Line2D([], [], marker='o', ls='', ms=11, color='0.3', label='Better'),
                Line2D([], [], marker='o', ls='', ms=11, color='0.3', markerfacecolor='white', markeredgewidth=2.4,
                       label='Worse'),
-               Line2D([], [], color='#D1495B', ls='--', lw=1.8, label='human–BToM')]
+               Line2D([], [], color='#D1495B', ls='--', lw=1.8, label='Human–BToM')]
     if show_alt:
-        handles += [Line2D([], [], color='none', label='Closest alternative model (r with LLM):')]
-        handles += [Line2D([], [], marker='D', ls='', ms=8, color=COLOR_MAP[a], label=ALT_NAME[a]) for a in ALTS]
-    fig.legend(handles=handles, loc='lower center', ncol=len(handles), fontsize=FS_TICK - 2, frameon=False,
-               bbox_to_anchor=(0.5, -0.06), handletextpad=0.3, columnspacing=1.1)
+        handles += [Line2D([], [], color='none', label=' '),
+                    Line2D([], [], color='none', label='Closest alternative model:')]
+        handles += [Line2D([], [], marker='D', ls='', ms=9, color=COLOR_MAP[a], label=ALT_NAME[a]) for a in ALTS]
+    leg = fig.legend(handles=handles, loc='center left', bbox_to_anchor=(1.0, 0.5), ncol=1, fontsize=FS_TICK - 1,
+                     frameon=True, framealpha=1.0, edgecolor='0.75', handletextpad=0.6, borderpad=0.8,
+                     labelspacing=0.7)
+    for t in leg.get_texts():
+        if t.get_text() == 'Closest alternative model:':
+            t.set_fontweight('semibold')
+            t.set_position((-28, 0))                            # 머리말은 기호 칸 없이 왼쪽에 붙임
     fig.tight_layout()
     fig.savefig(out_path, dpi=300, bbox_inches='tight')
     print(f'[saved] {out_path}')
