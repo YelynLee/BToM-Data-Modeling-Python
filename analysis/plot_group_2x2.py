@@ -336,15 +336,18 @@ def main():
 
     # 범례와 설명 (그림 아래). update r은 그림에서 빼고 _update.csv에만 저장
     dc = SCORES["desire"]
+    bc = SCORES["belief"]
     h = [mlines.Line2D([], [], color=dc["colors"][o], lw=2.6, marker="o", ms=5, label=dc["names"][o])
          for o in dc["options"]]
+    h += [mlines.Line2D([], [], color=bc["colors"]["Empty"], lw=2.6, marker="o", ms=5, label="None (belief)"),
+          mlines.Line2D([], [], color="none", label=" ")]
     h += [mlines.Line2D([], [], color="#444444", lw=2.6, marker="o", ms=5, label="Better"),
           mlines.Line2D([], [], color="#444444", lw=1.9, ls=(0, (4, 1.6)), marker="o", ms=4.5, mfc="white",
                         label="Worse"),
           mlines.Line2D([], [], color="#777777", lw=1.4, ls=(0, (3, 2)), label="BToM")]
-    fig.legend(handles=h, loc="upper center", ncol=len(h), frameon=True, framealpha=1.0, edgecolor="0.75",
-               fontsize=10, bbox_to_anchor=(0.5, 0.0), handlelength=2.6, columnspacing=1.4)
-    fig.text(0.5, -0.045, "Bold phase label = where the Better − Worse gap first widens the most (step level; modal location "
+    fig.legend(handles=h, loc="center left", ncol=1, frameon=True, framealpha=1.0, edgecolor="0.75",
+               fontsize=10.5, bbox_to_anchor=(0.995, 0.5), handlelength=2.8, labelspacing=0.8, borderpad=0.8)
+    fig.text(0.5, -0.005, "Bold phase label = where the Better − Worse gap first widens the most (step level; modal location "
              "across scenarios,\nshare k/n shown above the axis; both phases if the jump spans their boundary)",
              ha="center", va="top", fontsize=9, color="#444444")
 
