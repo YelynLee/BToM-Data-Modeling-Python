@@ -141,14 +141,14 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
     widths = []
     for i in range(blocks):
         widths += [1] * nc + ([0.55] if i < blocks - 1 else [])
-    H = 2.15 * per_block + 1.6
+    H = 1.75 * per_block + 1.6                       # 원래 Fig 4b와 같은 행 높이
     fig = plt.figure(figsize=(4.6 * nc * blocks + 1.2 * blocks, H))
     # 위·아래 여백을 인치로 고정 (행 수와 무관하게 범례–제목 간격이 같도록)
     gs = fig.add_gridspec(1, len(widths), width_ratios=widths, wspace=0.42 if show_beta else 0.18,
                           top=1 - 1.25 / H, bottom=0.75 / H)
     cols = [i for i, w in enumerate(widths) if w == 1]
     axes = [fig.add_subplot(gs[0, c]) for c in cols]
-    bar_h, gap = 0.08, 0.19          # 얇은 막대 + 레퍼런스 막대 사이 여백
+    bar_h, gap = 0.13, 0.155         # 원래 Fig 4b와 같은 값: 막대 사이 0.025만 비워 흰 실선처럼 보임
     for b, chunk in enumerate(chunks):
         y_pos = np.arange(per_block)[::-1][:len(chunk)]
         for d, dim in enumerate(dims):
