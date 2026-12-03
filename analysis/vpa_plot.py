@@ -120,8 +120,8 @@ def rows_from_summary(summary, labels, prefix="vpa"):
 
 # ------------------------------------------------------------------ 그림
 def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None, header_color="#5FA318",
-             xmax=0.6, show_beta=True, show_ci=True, show_total=True, legend_refs=None, dpi=250,
-             columns=None, col_fontsize=17, note=None):
+             xmax=0.6, show_beta=False, show_ci=True, show_total=False, legend_refs=None, dpi=250,
+             columns=None, col_fontsize=17, note=None, label_all=False):
     """
     rows: [(행 이름, {열 이름: res, ...}), ...]  위에서 아래 순서. res는 vpa_with_ci 결과(또는 None = no data)
     columns: 열 이름 목록. 기본 ["Desire", "Belief"]. 예: 조건 이름들 (행 = 모델, belief만)
@@ -145,7 +145,7 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
     gs = fig.add_gridspec(1, len(widths), width_ratios=widths, wspace=0.42 if show_beta else 0.18)
     cols = [i for i, w in enumerate(widths) if w == 1]
     axes = [fig.add_subplot(gs[0, c]) for c in cols]
-    bar_h, gap = 0.12, 0.19          # 2x2 VPA와 같은 서식: 레퍼런스 막대 사이 여백을 넓힘
+    bar_h, gap = 0.08, 0.19          # 얇은 막대 + 레퍼런스 막대 사이 여백
     for b, chunk in enumerate(chunks):
         y_pos = np.arange(per_block)[::-1][:len(chunk)]
         for d, dim in enumerate(dims):
@@ -169,7 +169,7 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
                     if show_ci and np.isfinite(lo):
                         ax.plot([max(lo, 0), max(hi, 0)], [y0 + off] * 2, color="#222222", lw=0.9, zorder=4)
                         xt = max(xt, hi)
-                    if e >= 0.01:
+                    if is_max or (label_all and e >= 0.01):      # 기본: 가장 큰 막대만 % 표시
                         ax.text(xt + 0.008, y0 + off, f"{e*100:.1f}%", va="center", fontsize=8.6 if is_max else 7.5,
                                 color="#000000" if is_max else "#333333")
                     if show_beta and x in r["beta"] and np.isfinite(r["beta"][x][0]):
@@ -205,8 +205,8 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
                for x in refs_leg]
     fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.5, 1.0 + 0.32 / (per_block + 1)),
                ncol=len(handles), fontsize=12, frameon=True, edgecolor="#CCCCCC")
-    note = note or ("bar = unique adjusted R² (95% scenario-bootstrap CI); β = standardized coefficient in the full model; "
-                    "dark outline = largest unique R² for that model")
+    note = note or ("bar = unique adjusted R² (95% scenario-bootstrap CI); dark outline and label = largest unique R² "
+                    "for that model" + ("; β = standardized coefficient in the full model" if show_beta else ""))
     if title:
         fig.suptitle(title, fontsize=14, y=1.0 + 0.62 / (per_block + 1))
     fig.text(0.5, -0.02 - 0.06 / per_block, note, ha="center", fontsize=8.5, color="#666666")

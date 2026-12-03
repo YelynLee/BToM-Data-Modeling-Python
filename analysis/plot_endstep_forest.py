@@ -220,12 +220,13 @@ def plot(df, out_path, show_rmse=True):
     print(f'[saved] {out_path}')
     plt.close(fig)
 
-def plot_grouped(df, out_path, show_alt=True, family_labels=False):
+def plot_grouped(df, out_path, show_alt=True, family_labels=False, highlight=None):
     """개선판: Better / Worse 블록으로 나누고(블록 안은 desire r 순), 글씨와 점을 키움.
     show_alt: 같은 행에 '가장 가까운 대안 모델'과의 r을 그 모델 색의 작은 마름모로 표시하고 점과 가는 선으로 이음.
     점이 마름모보다 오른쪽 = 그 측면에서 대안 모델보다 사람과 더 가까움 (Better 기준; 두 측면 중 하나라도 해당하면 Better).
     색은 대안 모델에만 씀: LLM 점과 CI는 검은색(Better = 채움, Worse = 빈 원). 계열은 모델 이름으로 드러남.
-    family_labels: y축 모델 이름만 계열 색으로 (점은 그대로 검은색)."""
+    family_labels: y축 모델 이름만 계열 색으로 (점은 그대로 검은색).
+    highlight: 이 계열의 모델 이름만 굵게 (예: ['anthropic', 'gemini'] = Prefix-step 2x2에 쓰는 계열)."""
     from analysis.vpa_plot import COLOR_MAP
     blocks = [('Better', df[df.group == 'better'].sort_values('r_desire', ascending=False)),
               ('Worse', df[df.group == 'worse'].sort_values('r_desire', ascending=False))]
@@ -270,6 +271,12 @@ def plot_grouped(df, out_path, show_alt=True, family_labels=False):
     axes[0].set_yticks(list(ypos.values()))
     axes[0].set_yticklabels([DISPLAY.get(m, m) for m in ypos], fontsize=FS_YT)
     axes[0].tick_params(axis='y', length=0)
+    if highlight:
+        for t, m in zip(axes[0].get_yticklabels(), ypos):
+            if family(m) in highlight:
+                t.set_fontweight('bold')
+            else:
+                t.set_color('0.35')
     if family_labels:
         for t, m in zip(axes[0].get_yticklabels(), ypos):
             t.set_color(FAMILY_COLOR[family(m)])
@@ -299,6 +306,7 @@ if __name__ == '__main__':
     p.add_argument('--grouped', action='store_true', help='개선판: Better / Worse 블록, 큰 글씨, 가장 가까운 대안 모델 표시')
     p.add_argument('--no_alt', action='store_true', help='--grouped에서 대안 모델 표시 끄기')
     p.add_argument('--family_labels', action='store_true', help='--grouped에서 y축 모델 이름을 계열 색으로')
+    p.add_argument('--highlight', default=None, help='--grouped에서 이름을 굵게 할 계열, 예: anthropic,gemini')
     args = p.parse_args()
 
     df, _ = build(args.condition,
@@ -315,8 +323,10 @@ if __name__ == '__main__':
          show_rmse=not args.no_rmse)
     if args.grouped:
         plot_grouped(df, os.path.join(out_dir, f'S5_figS1_{args.condition}_{tag}_grouped'
-                                      f'{"" if args.no_alt else "_alt"}{"_famlabel" if args.family_labels else ""}.png'),
-                     show_alt=not args.no_alt, family_labels=args.family_labels)
+                                      f'{"" if args.no_alt else "_alt"}{"_famlabel" if args.family_labels else ""}'
+                                      f'{"_highlight" if args.highlight else ""}.png'),
+                     show_alt=not args.no_alt, family_labels=args.family_labels,
+                     highlight=args.highlight.split(',') if args.highlight else None)
 
     print(df[['model', 'group', 'r_desire', 'lo_desire', 'hi_desire',
               'r_belief', 'lo_belief', 'hi_belief']].to_string(index=False))

@@ -405,10 +405,11 @@ def plot_summary(per_model, models, out, with_update=False, con=None):
     print(f"✅ saved: {out}")
 
 
-def plot_vpa(per_model, models, out, prefix="vpa", title=None):
+def plot_vpa(per_model, models, out, prefix="vpa", title=None, show_beta=False, show_total=False, label_all=False):
     """End-step VPA(vpa_plot.draw_vpa)와 같은 구성: 가로 막대, 행 = 계열, 열 = Desire / Belief.
     한 행 안에서 레퍼런스마다 Better(실선 테두리, 진한 채움)와 Worse(점선 테두리, 옅은 채움) 막대를 나란히.
-    막대 끝 = 95% 시나리오 bootstrap CI, 숫자 = 고유 adj. R² (%), 오른쪽 = 전체 모형 β, 행 위 = total adj. R².
+    막대 끝 = 95% 시나리오 bootstrap CI, 숫자 = 고유 adj. R² (%; 기본은 각 모델의 최대 막대만).
+    show_beta / show_total: 전체 모형 β와 total adj. R² 표시 (기본 끔; 수치는 metrics CSV에 있음).
     각 모델에서 고유 R²가 가장 큰 막대는 테두리를 굵게. 색은 End-step과 같은 COLOR_MAP."""
     from analysis.vpa_plot import COLOR_MAP, REF_NAMES as VREF
     from matplotlib.patches import Patch
@@ -424,9 +425,9 @@ def plot_vpa(per_model, models, out, prefix="vpa", title=None):
     hi_all = [v for v in hi_all if np.isfinite(v)]
     xmax = max(0.5, max(hi_all) + 0.12) if hi_all else 0.5
     n_ref = len(REFS)
-    bar_h, pair_gap, ref_gap = 0.085, 0.09, 0.275          # 레퍼런스 묶음 사이 여백 = ref_gap − 2·pair_gap
+    bar_h, pair_gap, ref_gap = 0.062, 0.07, 0.24           # 얇은 막대; 레퍼런스 묶음 사이 여백 = ref_gap − 2·pair_gap
     row_h = n_ref * ref_gap + 0.25
-    fig, axes = plt.subplots(1, 2, figsize=(11.5, 1.0 + 3.3 * len(fams)))
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 1.0 + 3.0 * len(fams)))
     for d, (ax, dim) in enumerate(zip(axes, dims)):
         for fi, f in enumerate(fams):
             y_row = (len(fams) - 1 - fi) * row_h
@@ -452,18 +453,19 @@ def plot_vpa(per_model, models, out, prefix="vpa", title=None):
                     if np.isfinite(lo):
                         ax.plot([max(lo, 0), max(hi, 0)], [y, y], color="#222222", lw=0.8, zorder=4)
                         xt = max(xt, hi)
-                    if e >= 0.01:
+                    if is_max or (label_all and e >= 0.01):      # 기본: 각 모델의 최대 막대만 % 표시
                         ax.text(xt + 0.006, y, f"{e * 100:.1f}%", va="center", fontsize=8.2 if is_max else 7,
                                 color="#000000" if is_max else "#333333")
                     bv = get(lab, f"{dim}_{prefix}_beta_{r}")[0]
-                    if np.isfinite(bv):
+                    if show_beta and np.isfinite(bv):
                         ax.text(1.02, y, f"β {bv:+.2f}", transform=ax.get_yaxis_transform(), va="center",
                                 fontsize=7.4 if is_max else 6.8, color="#C0392B" if bv < 0 else ("#222222" if is_max else "#555555"))
             top = y_row + (n_ref / 2) * ref_gap + 0.02
             tb = get(tiers[f]["better"], f"{dim}_{prefix}_total")[0]
             tw = get(tiers[f]["worse"], f"{dim}_{prefix}_total")[0]
-            ax.text(xmax, top - 0.06, f"total adj. R²  {tiers[f]['better']} {tb:.2f} · {tiers[f]['worse']} {tw:.2f}",
-                    ha="right", va="bottom", fontsize=7.5, color="#666666", style="italic")
+            if show_total:
+                ax.text(xmax, top - 0.06, f"total adj. R²  {tiers[f]['better']} {tb:.2f} · {tiers[f]['worse']} {tw:.2f}",
+                        ha="right", va="bottom", fontsize=7.5, color="#666666", style="italic")
             if fi < len(fams) - 1:
                 ax.axhline(y_row - row_h / 2 + 0.02, color="#DDDDDD", lw=0.8)
         ax.set_ylim(-row_h / 2 - 0.02, (len(fams) - 0.5) * row_h)
@@ -490,8 +492,8 @@ def plot_vpa(per_model, models, out, prefix="vpa", title=None):
     fig.tight_layout(rect=(0, 0.03, 1, 0.88))
     fig.legend(handles=h, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=len(h), fontsize=10, frameon=True,
                edgecolor="#CCCCCC")
-    fig.text(0.5, 0.0, "bar = unique adjusted R² (95% scenario-bootstrap CI); β = standardized coefficient in the full "
-             "model; thick outline = largest unique R² for that model", ha="center", fontsize=8, color="#666666")
+    fig.text(0.5, 0.0, "bar = unique adjusted R² (95% scenario-bootstrap CI); dark outline and label = largest unique R² "
+             "for that model", ha="center", fontsize=8, color="#666666")
     if title:
         fig.suptitle(title, fontsize=12, y=0.995)
     fig.savefig(out, dpi=250, bbox_inches="tight")

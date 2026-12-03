@@ -62,7 +62,7 @@ echo "done -> $OUT, results/stats/vpa"
 
 echo "== 9. End-step 사람과의 상관 forest (Supp. Fig. S1 개선판; results/)"
 python analysis/plot_endstep_forest.py --grouped --no_rmse --n_boot "$NBOOT"                   # _grouped_alt.png
-python analysis/plot_endstep_forest.py --grouped --no_rmse --family_labels --n_boot "$NBOOT"   # _grouped_alt_famlabel.png
+python analysis/plot_endstep_forest.py --grouped --no_rmse --highlight anthropic,gemini --n_boot "$NBOOT"   # _grouped_alt_highlight.png
 python analysis/plot_endstep_forest.py --grouped --no_alt --no_rmse --n_boot "$NBOOT"          # _grouped.png
 git checkout -- results/S5_figS1_vanilla_with_partial.png 2>/dev/null || true                  # 기존 원본 그림은 유지
 echo "done"
