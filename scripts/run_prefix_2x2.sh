@@ -58,11 +58,13 @@ python analysis/endstep_vpa_analysis.py --family_2x2 --n_boot "$NBOOT"
 echo "== 8. End-step VPA, 원래 그림 (Worse 6개 = Fig 4b, Better 4개 = Fig S3; 같은 서식) (results/stats/vpa/)"
 python analysis/endstep_vpa_analysis.py --n_boot "$NBOOT"
 
-echo "done -> $OUT, results/stats/vpa"
-
 echo "== 9. End-step 사람과의 상관 forest (Supp. Fig. S1 개선판; results/)"
 python analysis/plot_endstep_forest.py --grouped --no_rmse --n_boot "$NBOOT"                   # _grouped_alt.png
 python analysis/plot_endstep_forest.py --grouped --no_rmse --highlight anthropic,gemini --n_boot "$NBOOT"   # _grouped_alt_highlight.png
 python analysis/plot_endstep_forest.py --grouped --no_alt --no_rmse --n_boot "$NBOOT"          # _grouped.png
 git checkout -- results/S5_figS1_vanilla_with_partial.png 2>/dev/null || true                  # 기존 원본 그림은 유지
-echo "done"
+
+echo "== 10. 부록 표: VPA total adj. R² + 전체 모형 β [95% CI] (Prefix-step 3변형, End-step 10모델)"
+python analysis/vpa_tables.py     # -> $OUT/prefix_2x2_vpa_table.csv, results/stats/vpa/vpa_endstep_vanilla_table.csv
+
+echo "done -> $OUT, results/stats/vpa, results/"
