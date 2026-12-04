@@ -374,7 +374,7 @@ def main():
     bc = SCORES["belief"]
     h = [mlines.Line2D([], [], color=dc["colors"][o], lw=2.6, marker="o", ms=5, label=dc["names"][o])
          for o in dc["options"]]
-    h += [mlines.Line2D([], [], color=bc["colors"]["Empty"], lw=2.6, marker="o", ms=5, label="None (belief)"),
+    h += [mlines.Line2D([], [], color=bc["colors"]["Empty"], lw=2.6, marker="o", ms=5, label="None"),
           mlines.Line2D([], [], color="none", label=" ")]
     h += [mlines.Line2D([], [], color="#444444", lw=2.6, marker="o", ms=5, label="Better"),
           mlines.Line2D([], [], color="#444444", lw=1.9, ls=(0, (4, 1.6)), marker="o", ms=4.5, mfc="white",
