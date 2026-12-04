@@ -150,6 +150,32 @@ def scenario_max_widening(mb, mw, col, sign, labels_x):
     return bold, summ, df
 
 
+def btom_max_change(m, cols, labels_x):
+    """BToM 행의 굵은 레이블: 시나리오마다 BToM 판단의 스텝 변화량 |ΔBToM_t| = |BToM_t − BToM_{t−1}|
+    (cols가 여러 개면 옵션별 |Δ|의 합)이 처음으로 최대가 되는 스텝 t*. 경계/최빈/비율 규칙은
+    scenario_max_widening과 같음 (시나리오별로 평가해 카운트, 평균 곡선 기준 아님)."""
+    rec = []
+    for sid, A in m.groupby("scenario_id"):
+        A = A.sort_values("time_step")
+        d = np.abs(np.diff(A[cols].to_numpy(), axis=0)).sum(axis=1)
+        if len(d) == 0:
+            continue
+        j = int(np.argmax(d))
+        ph = A["phase_idx"].to_numpy()
+        p0, p1 = int(ph[j]), int(ph[j + 1])
+        cat = labels_x[p1] if p0 == p1 else f"{labels_x[p0]} → {labels_x[p1]}"
+        rec.append(dict(scenario_id=sid, step=int(A["time_step"].iloc[j + 1]), change=d[j], category=cat,
+                        phases=(p0, p1) if p0 != p1 else (p1,)))
+    df = pd.DataFrame(rec)
+    counts = df["category"].value_counts()
+    top = [c for c, v in counts.items() if v == counts.iloc[0]]
+    marks = [(df.loc[df["category"] == c, "phases"].iloc[0], int(counts[c]), len(df)) for c in top]
+    bold = sorted({p for ph_, _, _ in marks for p in ph_})
+    summ = dict(mode=" + ".join(top), mode_share=f"{counts.iloc[0]}/{len(df)}", n=len(df),
+                all_categories="; ".join(f"{k} {v}" for k, v in counts.items()), marks=marks)
+    return bold, summ, df
+
+
 def relative_closure(mb, mw, col, sign, floor=0.1):
     """교수님 안 (1): phase별 R = (Better − Worse) / (BToM − Worse) (시나리오 평균의 비).
     |BToM − Worse|가 그 옵션 BToM 범위의 floor배보다 작으면 분모가 불안정하므로 NaN."""
@@ -247,14 +273,11 @@ def main():
     n_sc = data[any_lab]["desire"]["scenario_id"].nunique()
     fam_names = list(fams)
 
-    # 칸 크기를 Fig 5a(ver0_everystep/plot_everystep.py: subplots(2, 4, figsize=(20, 10)) -> 칸당 5 x 5인치,
-    # 정사각형)와 같은 비율로: 칸당 CELL_W x CELL_H, 2열 x (1 + 계열 수)행
-    CELL_W, CELL_H = 4.0, 4.0
-    fig = plt.figure(figsize=(2 * CELL_W + 0.8, CELL_H * (1 + len(fam_names)) + 1.2))
-    gs = GridSpec(1 + len(fam_names), 2, figure=fig, wspace=0.22, hspace=0.5, bottom=0.08,
-                  top=1 - 0.95 / fig.get_figheight())  # 제목~첫 행 간격 0.95인치 고정
+    fig = plt.figure(figsize=(10.0, 3.3 * (1 + len(fam_names)) + 1.2))
+    gs = GridSpec(1 + len(fam_names), 2, figure=fig, wspace=0.22, hspace=0.5, bottom=0.08)
     rows = ["BToM"] + fam_names
     upd = {}
+    btom_marks = {}
     for r, rname in enumerate(rows):
         for c, score in enumerate(DIMS):
             cfg = SCORES[score]
@@ -268,6 +291,12 @@ def main():
                     x, y = phase_mean(m, col)
                     ax.plot(x, y, color=cfg["colors"][o], lw=2.6, marker="o", ms=5, mec="white", mew=1, zorder=3)
                     items.append((y[-1], cfg["names"][o], {"color": "#333333"}))
+                kb = f"btom__{cfg['prefix']}_{key[score]}"
+                allc = [f"btom__{cfg['prefix']}_{o}" for o in cfg["options"]]
+                bold, summ, sdf = btom_max_change(m, [kb], labels_x)          # 그림: 핵심 옵션 (LLM 행과 같은 옵션)
+                _, summ_all, sdf_all = btom_max_change(m, allc, labels_x)     # 기록용: 모든 옵션 |Δ| 합
+                summ["all_options_mode"] = f"{summ_all['mode']} ({summ_all['mode_share']}); {summ_all['all_categories']}"
+                btom_marks[score] = (bold, summ, sdf)
             else:
                 lb, lw_ = fams[rname]["better"], fams[rname]["worse"]
                 mb, mw = data[lb][score], data[lw_][score]
@@ -311,14 +340,16 @@ def main():
                 ax.set_yticks(range(1, 8))
             ax.set_xticklabels([labels_x[k] for k in labels_x], rotation=55, ha="right", rotation_mode="anchor",
                                fontsize=9)
-            if r > 0:
-                for ph_, k_, n_ in onsets[(rname, score)][3]["marks"]:
+            if True:
+                bsumm = btom_marks[score][1] if r == 0 else onsets[(rname, score)][3]
+                bset = btom_marks[score][0] if r == 0 else onsets[(rname, score)][2]
+                for ph_, k_, n_ in bsumm["marks"]:
                     xm = ph_[1] if len(ph_) == 2 else ph_[0] + 0.5      # 경계면 경계 위치, 아니면 phase 중앙
                     ax.annotate(f"{k_}/{n_}", xy=(xm, 0), xycoords=("data", "axes fraction"), xytext=(0, 3),
                                 textcoords="offset points", ha="center", va="bottom", fontsize=8.5,
                                 color="#333333", fontweight="bold")
                 for k, t in zip(labels_x, ax.get_xticklabels()):
-                    if k in onsets[(rname, score)][2]:
+                    if k in bset:
                         t.set_fontweight("bold")
                         t.set_color("#000000")
                         t.set_fontsize(9.8)
@@ -351,12 +382,13 @@ def main():
           mlines.Line2D([], [], color="#777777", lw=1.4, ls=(0, (3, 2)), label="BToM")]
     fig.legend(handles=h, loc="center left", ncol=1, frameon=True, framealpha=1.0, edgecolor="0.75",
                fontsize=10.5, bbox_to_anchor=(0.995, 0.5), handlelength=2.8, labelspacing=0.8, borderpad=0.8)
-    fig.text(0.5, -0.005, "Bold phase label = where the Better − Worse gap first widens the most (step level; modal location "
-             "across scenarios,\nshare k/n shown above the axis; both phases if the jump spans their boundary)",
+    fig.text(0.5, -0.005, "Bold phase label = step at which the change from the previous step is largest, found per scenario "
+             "(BToM row: |ΔBToM| of the highlighted option;\nmodel rows: widening of the Better − Worse gap). Modal location "
+             "across scenarios is bolded, with its share k/n above the axis;\nboth phases are bolded if the step crosses their boundary.",
              ha="center", va="top", fontsize=9, color="#444444")
 
     fig.suptitle(f"{GROUP_TITLES.get(gid, f'Group {gid}')}: Prefix-step judgments by phase "
-                 f"(n = {n_sc} scenarios, 5 runs each)", fontsize=12.5, y=1 - 0.1 / fig.get_figheight())
+                 f"(n = {n_sc} scenarios, 5 runs each)", fontsize=12.5, y=0.995)
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     fig.savefig(args.out, dpi=220, bbox_inches="tight")
     plt.close(fig)
@@ -376,6 +408,11 @@ def main():
         srec.append(dict(family=f, dimension=sc, key_option=key[sc],
                          bold=" + ".join(labels_x[int(b)] for b in bold), **summ))
         scen_rec.append(sdf.assign(family=f, dimension=sc).drop(columns=["phases"]))
+    for sc, (bold, summ, sdf) in btom_marks.items():
+        srec.append(dict(family="BToM", dimension=sc, key_option=key[sc],
+                         bold=" + ".join(labels_x[int(b)] for b in bold),
+                         **{k: v for k, v in summ.items()}))
+        scen_rec.append(sdf.assign(family="BToM", dimension=sc).drop(columns=["phases"]))
     base = os.path.splitext(args.out)[0]
     pd.DataFrame(drec).to_csv(base + "_divergence.csv", index=False)
     pd.DataFrame(srec).to_csv(base + "_divergence_summary.csv", index=False)
