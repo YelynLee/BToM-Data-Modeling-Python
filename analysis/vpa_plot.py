@@ -120,7 +120,7 @@ def rows_from_summary(summary, labels, prefix="vpa"):
 
 # ------------------------------------------------------------------ 그림
 def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None, header_color="#5FA318",
-             xmax=0.6, show_beta=False, show_ci=True, show_total=False, legend_refs=None, dpi=250,
+             xmax=0.6, strict_xmax=False, show_beta=False, show_ci=True, show_total=False, legend_refs=None, dpi=250,
              columns=None, col_fontsize=17, note=None, label_all=False):
     """
     rows: [(행 이름, {열 이름: res, ...}), ...]  위에서 아래 순서. res는 vpa_with_ci 결과(또는 None = no data)
@@ -136,7 +136,8 @@ def draw_vpa(rows, out_path, predictors=None, blocks=1, title=None, header=None,
     # x축 상한: 막대·CI가 넘치지 않게
     hi_all = [r["unique"][x][2 if show_ci else 0] for _, bd in rows for r in bd.values() if r for x in r["unique"]]
     hi_all = [v for v in hi_all if np.isfinite(v)]
-    xmax = max(xmax, (max(hi_all) + 0.13) if hi_all else xmax)
+    if not strict_xmax:                      # 기본: CI 끝 + % 이름표 자리만큼 축을 늘림. strict면 xmax 그대로
+        xmax = max(xmax, (max(hi_all) + 0.13) if hi_all else xmax)
     # 열: [D, B] (+ 블록 사이 여백 열)
     widths = []
     for i in range(blocks):

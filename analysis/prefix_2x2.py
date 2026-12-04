@@ -292,7 +292,8 @@ def main():
 
     plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary.png"), con=con)
     plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary_with_update.png"), with_update=True)
-    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "vpa")
+    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "vpa",
+                  xmax=0.4)                   # Fig 6b: 최대 CI 상단 0.33 -> 축 0.4까지
     plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_scenario_rows.png"), "bvpa")
     plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_paired.png"), "vpa",
              "Prefix-step VPA, raw values")
@@ -589,7 +590,7 @@ def plot_vpa_dumbbell(per_model, con, models, out, prefix="vpa", title=None):
     print(f"✅ saved: {out}")
 
 
-def plot_vpa_rows(per_model, models, out, prefix="vpa", order=None, title=None):
+def plot_vpa_rows(per_model, models, out, prefix="vpa", order=None, title=None, xmax=None):
     """End-step VPA(vpa_plot.draw_vpa)와 같은 그림: 행 = 모델 하나씩 (기본 순서: 계열별 Better, Worse).
     Better / Worse 묶음 없음. 숫자 표시와 β / total 생략도 End-step과 같음."""
     from analysis.vpa_plot import draw_vpa
@@ -613,9 +614,11 @@ def plot_vpa_rows(per_model, models, out, prefix="vpa", order=None, title=None):
                         "beta": {r: (tri(lab, f"{dim}_{prefix}_beta_{r}")[0], np.nan, np.nan) for r in REFS}}
         rows.append((names.get(lab, lab), res))
     hi = [v[2] for _, res in rows for r in res.values() for v in r["unique"].values() if np.isfinite(v[2])]
-    xmax = max(0.3, np.ceil((max(hi) + 0.08) * 10) / 10) if hi else 0.5
+    strict = xmax is not None                # 직접 준 xmax는 그대로 씀 (draw_vpa의 자동 확장 끔)
+    if xmax is None:                         # CI 상단을 덮는 가장 작은 0.1 단위
+        xmax = max(0.3, np.ceil(max(hi) * 10 - 1e-9) / 10) if hi else 0.5
     draw_vpa(rows, out, predictors={"Desire": REFS, "Belief": REFS}, blocks=1, title=title, xmax=xmax,
-             legend_refs=list(REFS))
+             strict_xmax=strict, legend_refs=list(REFS))
 
 
 if __name__ == "__main__":
