@@ -247,8 +247,12 @@ def main():
     n_sc = data[any_lab]["desire"]["scenario_id"].nunique()
     fam_names = list(fams)
 
-    fig = plt.figure(figsize=(10.0, 3.3 * (1 + len(fam_names)) + 1.2))
-    gs = GridSpec(1 + len(fam_names), 2, figure=fig, wspace=0.22, hspace=0.5, bottom=0.08)
+    # 칸 크기를 Fig 5a(ver0_everystep/plot_everystep.py: subplots(2, 4, figsize=(20, 10)) -> 칸당 5 x 5인치,
+    # 정사각형)와 같은 비율로: 칸당 CELL_W x CELL_H, 2열 x (1 + 계열 수)행
+    CELL_W, CELL_H = 4.0, 4.0
+    fig = plt.figure(figsize=(2 * CELL_W + 0.8, CELL_H * (1 + len(fam_names)) + 1.2))
+    gs = GridSpec(1 + len(fam_names), 2, figure=fig, wspace=0.22, hspace=0.5, bottom=0.08,
+                  top=1 - 0.95 / fig.get_figheight())  # 제목~첫 행 간격 0.95인치 고정
     rows = ["BToM"] + fam_names
     upd = {}
     for r, rname in enumerate(rows):
@@ -352,7 +356,7 @@ def main():
              ha="center", va="top", fontsize=9, color="#444444")
 
     fig.suptitle(f"{GROUP_TITLES.get(gid, f'Group {gid}')}: Prefix-step judgments by phase "
-                 f"(n = {n_sc} scenarios, 5 runs each)", fontsize=12.5, y=0.995)
+                 f"(n = {n_sc} scenarios, 5 runs each)", fontsize=12.5, y=1 - 0.1 / fig.get_figheight())
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     fig.savefig(args.out, dpi=220, bbox_inches="tight")
     plt.close(fig)
