@@ -10,7 +10,9 @@ Hindsight 모델 없이 (교수님 결정) BToM과 대안 레퍼런스 3개(True
   sensitivity  : 스텝 전환 x 옵션마다 sign(ΔBToM)·ΔLLM을 |ΔBToM|에 회귀한 기울기(절편 포함)    -> Fig 6a
                  (1 = 증거에 비례해 BToM만큼 반응, 0 = 증거와 무관). update_gain과 거의 같은 값이라 이것으로 대체
   baseline     : |ΔLLM|을 |ΔBToM|에 회귀한 절편 (증거가 없을 때도 움직이는 양)                    -> Fig 6a
-  bvpa_*       : 시나리오 수준 VPA (시나리오 x 옵션 평균, End-step VPA와 같은 결)                  -> Fig 6b
+  vpa_*        : 모든 판단(시나리오 x 스텝 x 옵션)을 pooling한 VPA, 고유 adj. R² + β               -> Fig 6b
+  evpa_*       : 같은 VPA를 시나리오마다 가중치 합을 같게 (행 가중치 1/스텝 수)                        -> 강건성 확인
+  wvpa_*       : 시나리오 평균을 뺀 within VPA (스텝별 변화만). 그림 없음, 본문에 수치만 인용
   ── 기록용 (계산은 하지만 보고하지 않음) ──
   level_r      : 단계별 판단(시나리오 x 스텝 x 옵션 pooled)과 BToM의 Pearson r
   rm_r         : 시나리오 내 평균을 뺀 뒤의 r (궤적 안에서의 변화가 BToM과 같은 모양인지), 옵션 평균
@@ -19,7 +21,6 @@ Hindsight 모델 없이 (교수님 결정) BToM과 대안 레퍼런스 3개(True
                  (원점수: 시나리오 간 차이 포함)
   update_gain  : ΔLLM을 ΔBToM에 원점 회귀한 기울기 (1 = BToM만큼 갱신, <1 = 덜 갱신)
   update_ratio : 평균 |ΔLLM| / 평균 |ΔBToM| (방향과 무관한 움직임의 총량)
-  bvpa_*       : 시나리오 수준 VPA (시나리오 x 옵션 평균, End-step VPA와 같은 결) — 본문용
   wvpa_*       : 같은 VPA를 시나리오 내 평균을 뺀 값으로 (within-trajectory). TrueBelief belief는 시나리오 안에서
                  상수라 정의되지 않음(NaN). 단계별 변화를 무엇이 설명하는지를 보려면 이쪽
   mae          : |LLM − BToM| 평균 (시나리오 평균 후 평균)
@@ -72,6 +73,20 @@ def resolve(path):
         if len(subs) == 1:
             return os.path.join(path, subs[0])
     return path
+
+
+def _wadj_r2(y, X, w, return_beta=False):
+    """가중 최소제곱 adjusted R² (n = Kish 유효 표본 수). β는 가중 표준화 계수."""
+    mw = lambda v: np.average(v, weights=w, axis=0)
+    yz = (y - mw(y)) / np.sqrt(mw((y - mw(y)) ** 2))
+    Xz = (X - mw(X)) / np.sqrt(mw((X - mw(X)) ** 2))
+    A = np.column_stack([np.ones(len(yz)), Xz]) * np.sqrt(w)[:, None]
+    beta, *_ = np.linalg.lstsq(A, yz * np.sqrt(w), rcond=None)
+    e = yz - np.column_stack([np.ones(len(yz)), Xz]) @ beta
+    r2 = 1 - np.sum(w * e ** 2) / np.sum(w * (yz - mw(yz)) ** 2)
+    n, k = w.sum() ** 2 / np.sum(w ** 2), X.shape[1]
+    adj = 1 - (1 - r2) * (n - 1) / (n - k - 1)
+    return (adj, beta[1:]) if return_beta else adj
 
 
 class Data:
@@ -175,24 +190,24 @@ class Data:
                 out[f"{score}_wvpa_unique_{r}"] = np.nan
             for i, r in enumerate(names):
                 out[f"{score}_wvpa_unique_{r}"] = full - _adj_r2(yz, np.delete(Xz, i, axis=1))
-            # VPA (시나리오 수준 = 시나리오 x 옵션 평균, End-step VPA와 같은 결). 시나리오 가중치 = 리샘플 횟수
-            cnt = np.bincount(self.sidx, minlength=self.n_s)
-            def smean(v):
-                return np.bincount(self.sidx, weights=v, minlength=self.n_s) / np.maximum(cnt, 1)
-            srep = np.repeat(np.arange(self.n_s), sw.astype(int))
-            yb = np.concatenate([smean(agg[:, k])[srep] for k in range(sl.start, sl.stop)])
-            Xb = np.column_stack([np.concatenate([smean(self.refs[r][:, k])[srep] for k in range(sl.start, sl.stop)])
-                                  for r in REFS])
-            keep = Xb.std(axis=0) > 1e-9
+            # 강건성: raw VPA와 같은 행(시나리오 x 스텝 x 옵션)이되 시나리오마다 가중치 합을 같게 (행 가중치 1/스텝 수).
+            # 스텝이 많은 시나리오가 회귀를 좌우하지 않는지 확인용 (evpa)
+            cnt = np.bincount(self.sidx, minlength=self.n_s).astype(float)
+            w_row = rw / cnt[self.sidx]
+            ne = sl.stop - sl.start
+            ye = agg[:, sl].ravel(order="F")
+            Xe = np.column_stack([self.refs[r][:, sl].ravel(order="F") for r in REFS])
+            we = np.tile(w_row, ne)
+            ok = ~np.isnan(ye) & ~np.isnan(Xe).any(axis=1) & (we > 0)
+            ye, Xe, we = ye[ok], Xe[ok], we[ok]
+            keep = Xe.std(axis=0) > 1e-9
             names = [r for r, k in zip(REFS, keep) if k]
-            yz = (yb - yb.mean()) / yb.std()
-            Xz = (Xb[:, keep] - Xb[:, keep].mean(axis=0)) / Xb[:, keep].std(axis=0)
-            full, beta = _adj_r2(yz, Xz, return_beta=True)
-            out[f"{score}_bvpa_total"] = full
-            for r_, b_ in zip(names, beta):          # 전체 모형의 표준화 계수 β
-                out[f"{score}_bvpa_beta_{r_}"] = b_
+            full, beta = _wadj_r2(ye, Xe[:, keep], we, return_beta=True)
+            out[f"{score}_evpa_total"] = full
+            for r_, b_ in zip(names, beta):
+                out[f"{score}_evpa_beta_{r_}"] = b_
             for i, r in enumerate(names):
-                out[f"{score}_bvpa_unique_{r}"] = full - _adj_r2(yz, np.delete(Xz, i, axis=1))
+                out[f"{score}_evpa_unique_{r}"] = full - _wadj_r2(ye, np.delete(Xe[:, keep], i, axis=1), we)
             # 마지막 스텝 vs 사람 / BToM End-step
             fl = agg[self.last][:, sl]
             Ws = np.repeat(sw[:, None].astype(float), 3, axis=1).ravel()
@@ -304,10 +319,12 @@ def main():
 
     # Fig 6a: 최종 판단 + 증거 민감도 + baseline (계열별 Better − Worse 차이를 패널 안에 표기)
     plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary.png"), con=con)
-    # Fig 6b: 시나리오 수준 VPA (모델별 행, End-step VPA와 같은 서식)
-    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "bvpa", xmax=0.5)
+    # Fig 6b: 모든 판단을 pooling한 VPA (모델별 행, End-step VPA와 같은 서식)
+    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "vpa", xmax=0.4)
     # 부록: Better − Worse 차이 (dumbbell + Δ 패널)
-    plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_dumbbell.png"), "bvpa")
+    plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_dumbbell.png"), "vpa")
+    # 강건성: 시나리오 가중치를 같게 한 VPA
+    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_equal_weight.png"), "evpa", xmax=0.4)
 
 
 def _dot_panel(ax, per_model, models, metric, ylim=None, fmt="{:.2f}"):

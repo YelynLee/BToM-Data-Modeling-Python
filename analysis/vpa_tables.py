@@ -6,7 +6,7 @@
   Prefix-step: results/stats/prefix_2x2/prefix_2x2_metrics.csv   (analysis/prefix_2x2.py)
   End-step:    results/stats/vpa/vpa_endstep_vanilla.csv          (analysis/endstep_vpa_analysis.py)
 출력
-  results/stats/prefix_2x2/prefix_2x2_vpa_table.csv  시나리오 수준 VPA x 4모델 x 2차원
+  results/stats/prefix_2x2/prefix_2x2_vpa_table.csv  pooled VPA와 시나리오 동일 가중 VPA x 4모델 x 2차원
   results/stats/vpa/vpa_endstep_vanilla_table.csv    10모델 x 2차원
   각 셀 형식: "0.60 [0.52, 0.70]". 정의되지 않는 값(예: within belief의 TrueBelief - 시나리오 안에서 상수)은 "—".
   같은 값의 숫자 열(_est, _lo, _hi)을 담은 *_numeric.csv도 함께 저장.
@@ -21,7 +21,7 @@ import pandas as pd
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REFS = ["btom", "truebelief", "nocost", "motionheuristic"]
 REF_NAMES = {"btom": "BToM", "truebelief": "TrueBelief", "nocost": "NoCost", "motionheuristic": "MotionHeuristic"}
-VARIANTS = {"bvpa": "scenario-level"}   # 보고하는 변형 (2026-12-07: raw / within은 보고하지 않음)
+VARIANTS = {"vpa": "all judgments pooled", "evpa": "equal scenario weights"}   # 보고하는 변형 (2026-12-07)
 PREFIX_ORDER = ["Opus", "Sonnet", "Gemini-Pro", "Gemini-Flash"]
 END_ORDER = ["GPT-4o", "GPT-o4-mini", "Gemini-2.5-Flash", "DeepSeek-V3.2", "Claude-4.6-Sonnet", "DeepSeek-R1",
              "GPT-5.4", "Gemini-2.5-Pro", "DeepSeek-V4-Pro", "Claude-4.6-Opus"]
