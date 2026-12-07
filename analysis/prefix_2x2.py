@@ -5,6 +5,13 @@ Hindsight 모델 없이 (교수님 결정) BToM과 대안 레퍼런스 3개(True
 모든 모델에 같은 시나리오 리샘플을 적용 (paired scenario bootstrap, 층화 없음) -> 모델 간 차이와 2x2 대비의 CI.
 
 지표 (모델별; belief = 실행 평균 후 확률 정규화, desire = 원점수)
+  ── 보고하는 지표 (2026-12-07 정리) ──
+  final_human_r: 마지막 스텝(전체 궤적)의 판단과 사람 End-step 판단의 r (pooled 3 옵션)        -> Fig 6a
+  sensitivity  : 스텝 전환 x 옵션마다 sign(ΔBToM)·ΔLLM을 |ΔBToM|에 회귀한 기울기(절편 포함)    -> Fig 6a
+                 (1 = 증거에 비례해 BToM만큼 반응, 0 = 증거와 무관). update_gain과 거의 같은 값이라 이것으로 대체
+  baseline     : |ΔLLM|을 |ΔBToM|에 회귀한 절편 (증거가 없을 때도 움직이는 양)                    -> Fig 6a
+  bvpa_*       : 시나리오 수준 VPA (시나리오 x 옵션 평균, End-step VPA와 같은 결)                  -> Fig 6b
+  ── 기록용 (계산은 하지만 보고하지 않음) ──
   level_r      : 단계별 판단(시나리오 x 스텝 x 옵션 pooled)과 BToM의 Pearson r
   rm_r         : 시나리오 내 평균을 뺀 뒤의 r (궤적 안에서의 변화가 BToM과 같은 모양인지), 옵션 평균
   update_r     : 연속 스텝 변화 Δ_t의 r (언제, 어느 방향으로 판단을 바꾸는지)
@@ -13,7 +20,6 @@ Hindsight 모델 없이 (교수님 결정) BToM과 대안 레퍼런스 3개(True
   update_gain  : ΔLLM을 ΔBToM에 원점 회귀한 기울기 (1 = BToM만큼 갱신, <1 = 덜 갱신)
   update_ratio : 평균 |ΔLLM| / 평균 |ΔBToM| (방향과 무관한 움직임의 총량)
   bvpa_*       : 시나리오 수준 VPA (시나리오 x 옵션 평균, End-step VPA와 같은 결) — 본문용
-  amplification: (within gap) − (final-vs-human gap), 계열별 (contrasts 파일)
   wvpa_*       : 같은 VPA를 시나리오 내 평균을 뺀 값으로 (within-trajectory). TrueBelief belief는 시나리오 안에서
                  상수라 정의되지 않음(NaN). 단계별 변화를 무엇이 설명하는지를 보려면 이쪽
   mae          : |LLM − BToM| 평균 (시나리오 평균 후 평균)
@@ -94,6 +100,14 @@ class Data:
         return x - mean[self.sidx]
 
     @staticmethod
+    def _wfit(x, y, w):
+        """가중 최소제곱 (절편, 기울기)"""
+        ok = (w > 0) & ~np.isnan(x) & ~np.isnan(y)
+        x, y, w = x[ok], y[ok], w[ok]
+        X = np.c_[np.ones_like(x), x] * np.sqrt(w)[:, None]
+        return np.linalg.lstsq(X, y * np.sqrt(w), rcond=None)[0]
+
+    @staticmethod
     def _wr(x, y, w):
         ok = ~np.isnan(x) & ~np.isnan(y) & (w > 0)
         x, y, w = x[ok], y[ok], w[ok]
@@ -120,6 +134,10 @@ class Data:
             wu = W[has_prev].ravel()
             out[f"{score}_update_gain"] = np.sum(wu * dy.ravel() * db.ravel()) / np.sum(wu * db.ravel() ** 2)
             out[f"{score}_update_ratio"] = np.sum(wu * np.abs(dy).ravel()) / np.sum(wu * np.abs(db).ravel())
+            # 증거 민감도 (evidence_sensitivity.py와 같은 정의): 전환 x 옵션 단위, 절편 포함 가중 회귀
+            ad, sr = np.abs(db).ravel(), (np.sign(db) * dy).ravel()
+            out[f"{score}_sensitivity"] = self._wfit(ad, sr, wu)[1]
+            out[f"{score}_baseline"] = self._wfit(ad, np.abs(dy).ravel(), wu)[0]
             err = np.abs(y - b).mean(axis=1)
             e_sc = np.bincount(self.sidx, weights=err, minlength=self.n_s) / np.bincount(self.sidx, minlength=self.n_s)
             out[f"{score}_mae"] = np.average(e_sc, weights=sw) if sw.sum() > 0 else np.nan
@@ -202,12 +220,6 @@ def contrasts(m, models):
             out[(k, f"family_{a}-{b}")] = (np.mean([m[fam[a][t]][k] for t in ("better", "worse")])
                                            - np.mean([m[fam[b][t]][k] for t in ("better", "worse")]))
             out[(k, "interaction")] = gaps[a] - gaps[b]
-    # 차이의 증폭: (Within-trajectory gap) − (Final vs Human gap). 양수 = 궤적에서 Better/Worse 차이가 더 큼
-    for score in ("desire", "belief"):
-        for f in fams:
-            g = {k: m[fam[f]["better"]][f"{score}_{k}"] - m[fam[f]["worse"]][f"{score}_{k}"]
-                 for k in ("rm_r", "final_human_r")}
-            out[(f"{score}_amplification", f"gap_{f}")] = g["rm_r"] - g["final_human_r"]
     return out
 
 
@@ -285,27 +297,20 @@ def main():
     tab = tab.loc[show, [m[0] for m in models]]
     print(tab.to_string())
     ctab = con.assign(s=con.apply(lambda r: fmt(r) + ("*" if r.p_boot < 0.05 else ""), axis=1)).pivot(
-        index="metric", columns="contrast", values="s").loc[show + ["desire_amplification", "belief_amplification"]]
+        index="metric", columns="contrast", values="s").loc[show]
     print(ctab.to_string())
     tab.to_csv(os.path.join(args.out_dir, "prefix_2x2_metrics_table.csv"))
     ctab.to_csv(os.path.join(args.out_dir, "prefix_2x2_contrasts_table.csv"))
 
+    # Fig 6a: 최종 판단 + 증거 민감도 + baseline (계열별 Better − Worse 차이를 패널 안에 표기)
     plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary.png"), con=con)
-    plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary_with_update.png"), with_update=True)
-    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "vpa",
-                  xmax=0.4)                   # Fig 6b: 최대 CI 상단 0.33 -> 축 0.4까지
-    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_scenario_rows.png"), "bvpa")
-    plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_paired.png"), "vpa",
-             "Prefix-step VPA, raw values")
-    plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_dumbbell.png"), "vpa")
-    plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_scenario_dumbbell.png"), "bvpa")
-    plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_within.png"), "wvpa",
-             "Prefix-step VPA, within-trajectory (scenario means removed)")
-    plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_scenario.png"), "bvpa",
-             "Prefix-step VPA, scenario-level response patterns (scenario × option means)")
+    # Fig 6b: 시나리오 수준 VPA (모델별 행, End-step VPA와 같은 서식)
+    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "bvpa", xmax=0.5)
+    # 부록: Better − Worse 차이 (dumbbell + Δ 패널)
+    plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_dumbbell.png"), "bvpa")
 
 
-def _dot_panel(ax, per_model, models, metric, ylim=None):
+def _dot_panel(ax, per_model, models, metric, ylim=None, fmt="{:.2f}"):
     fams = list(dict.fromkeys(f for _, f, _ in models))
     for i, f in enumerate(fams):
         for tier, dx in (("better", -0.15), ("worse", 0.15)):
@@ -314,8 +319,9 @@ def _dot_panel(ax, per_model, models, metric, ylim=None):
             c = C_BETTER if tier == "better" else C_WORSE
             ax.errorbar(i + dx, r.value, yerr=[[r.value - r.ci_low], [r.ci_high - r.value]], fmt="o", color=c,
                         ms=10, capsize=4, lw=2, mec="white", mew=1.2, zorder=3)
-            ax.text(i + dx + (0.09 if tier == "worse" else -0.09), r.value, f"{r.value:.2f}", fontsize=9,
-                    va="center", ha="left" if tier == "worse" else "right", color="#333333")
+            ax.text(i + dx + (0.09 if tier == "worse" else -0.09), r.value, fmt.format(r.value), fontsize=9,
+                    va="center", ha="left" if tier == "worse" else "right", color="#333333",
+                    bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85), zorder=4)
     ax.set_xticks(range(len(fams)))
     ax.set_xticklabels(fams, fontsize=11)
     ax.set_xlim(-0.55, len(fams) - 0.4)
@@ -327,82 +333,62 @@ def _dot_panel(ax, per_model, models, metric, ylim=None):
         ax.spines[s].set_visible(False)
 
 
-SUMMARY_COLS = [("final_human_r", "Final step\nvs Human"), ("rm_r", "Within-trajectory\nvs BToM")]
-UPDATE_COL = ("update_r", "Step-to-step update\nvs BToM")
+SUMMARY_COLS = [("final_human_r", "Final step vs Human", "Pearson r"),
+                ("sensitivity", "Evidence sensitivity", "Slope (1 = BToM)"),
+                ("baseline", "Movement without evidence", None)]
+BASE_UNIT = {"desire": "Rating units", "belief": "Probability units"}
 
 
-FAM_STYLE = {0: dict(color="#2F4B7C", marker="o"), 1: dict(color="#B5832F", marker="D")}
-
-
-def _gap_panel(ax, con, models, score, cols):
-    """계열별 Better − Worse 차이 (95% CI)를 지표 순서대로 잇는 선. 증폭(within − final) 유의하면 별표."""
+def _gap_labels(ax, con, models, metric):
+    """각 계열 점 쌍 위에 Better − Worse 차이와 95% CI 밖이면 * 표기."""
     fams = list(dict.fromkeys(f for _, f, _ in models))
-    xs = np.arange(len(cols))
-    labels = []
+    lo, hi = ax.get_ylim()
     for i, f in enumerate(fams):
-        st = FAM_STYLE[i]
-        vals, los, his = [], [], []
-        for k, _ in cols:
-            r = con[(con.metric == f"{score}_{k}") & (con.contrast == f"gap_{f}")].iloc[0]
-            vals.append(r.value); los.append(r.ci_low); his.append(r.ci_high)
-        dx = -0.06 if i == 0 else 0.06
-        ax.plot(xs + dx, vals, color=st["color"], lw=2.2, zorder=2)
-        ax.errorbar(xs + dx, vals, yerr=[np.subtract(vals, los), np.subtract(his, vals)], fmt=st["marker"],
-                    color=st["color"], ms=8, capsize=3, lw=1.6, mec="white", mew=1, zorder=3)
-        a = con[(con.metric == f"{score}_amplification") & (con.contrast == f"gap_{f}")].iloc[0]
-        sig = "*" if a.p_boot < 0.05 else ""
-        labels.append([vals[-1], f"{f}  {a.value:+.2f}{sig}", st["color"]])
-    labels.sort(key=lambda t: t[0])
-    for j in range(1, len(labels)):                     # 겹치지 않게 최소 0.07 간격
-        labels[j][0] = max(labels[j][0], labels[j - 1][0] + 0.07)
-    for y, txt, c in labels:
-        ax.text(xs[-1] + 0.14, y, txt, fontsize=9, va="center", color=c, fontweight="bold")
-    ax.axhline(0, color="#333333", lw=0.8)
-    ax.set_xticks(xs)
-    ax.set_xticklabels([t.replace("\n", " ").replace(" vs ", "\nvs ") for _, t in cols], fontsize=9)
-    ax.set_xlim(-0.35, len(cols) - 1 + 0.95)
-    ax.set_ylim(-0.1, 0.65)
-    ax.set_ylabel("Better − Worse (Δr, 95% CI)", fontsize=9.5)
-    ax.tick_params(axis="y", labelsize=9)
-    ax.grid(axis="y", color="#EEEEEE", lw=0.7, zorder=0)
-    for s_ in ("top", "right"):
-        ax.spines[s_].set_visible(False)
+        r = con[(con.metric == metric) & (con.contrast == f"gap_{f}")].iloc[0]
+        sig = "*" if (r.ci_low > 0 or r.ci_high < 0) else ""
+        ax.text(i, hi - 0.03 * (hi - lo), f"Δ {r.value:+.2f}{sig}", ha="center", va="top", fontsize=9.5,
+                fontweight="bold" if sig else "normal", color="#222222" if sig else "#777777")
 
 
-def plot_summary(per_model, models, out, with_update=False, con=None):
-    cols = SUMMARY_COLS + ([UPDATE_COL] if with_update else [])
-    nc = len(cols)
-    with_gap = con is not None and not with_update
-    fig, axes = plt.subplots(2, nc + int(with_gap), figsize=(3.1 * nc + 1.0 + 3.4 * int(with_gap), 5.8),
-                             squeeze=False, gridspec_kw={"width_ratios": [1] * nc + [1.15] * int(with_gap)})
+def plot_summary(per_model, models, out, con=None):
+    """Fig 6a: 열 = 최종 판단 vs 사람 / 증거 민감도 / 증거 없는 움직임(baseline), 행 = Desire / Belief.
+    계열마다 Better(초록)와 Worse(자홍) 점 + 95% CI, 위에 Better − Worse 차이(Δ, * = 95% CI가 0 밖)."""
+    import matplotlib.lines as mlines
+    nc = len(SUMMARY_COLS)
+    fig, axes = plt.subplots(2, nc, figsize=(3.3 * nc + 1.0, 6.0), squeeze=False)
     for r, score in enumerate(("desire", "belief")):          # desire 먼저 (논문 순서)
-        for c, (k, t) in enumerate(cols):
+        for c, (k, title, ylab) in enumerate(SUMMARY_COLS):
             ax = axes[r, c]
-            _dot_panel(ax, per_model, models, f"{score}_{k}", (0, 1))
-            if c > 0:
-                ax.set_yticklabels([])
+            met = f"{score}_{k}"
+            sub = per_model[per_model.metric == met]
+            top, bot = sub.ci_high.max(), min(0.0, sub.ci_low.min())
+            if k == "final_human_r":
+                ylim = (0, 1.08)
+            elif k == "sensitivity":
+                ylim = (bot - 0.05 * (bot < 0), max(1.1, top) * 1.12)
+            else:
+                ylim = (0, top * 1.25)
+            fmt = "{:.3f}" if (k == "baseline" and score == "belief") else "{:.2f}"
+            _dot_panel(ax, per_model, models, met, ylim, fmt)
+            if k == "sensitivity":
+                ax.axhline(1, color="#555555", lw=1, ls="--", zorder=1)
+                ax.text(ax.get_xlim()[1], 1.01, "BToM", ha="right", va="bottom", fontsize=8.5, color="#555555")
+            if con is not None:
+                _gap_labels(ax, con, models, met)
+            ax.set_ylabel(ylab or BASE_UNIT[score], fontsize=9.5)
             if r == 0:
-                ax.set_title(t, fontsize=12.5, fontweight="bold", pad=10)
+                ax.set_title(title, fontsize=12, fontweight="bold", pad=10)
                 ax.set_xticklabels([])
-        if with_gap:
-            _gap_panel(axes[r, nc], con, models, score, cols)
-            if r == 0:
-                axes[r, nc].set_title("Better − Worse gap", fontsize=12.5, fontweight="bold", pad=10)
-                axes[r, nc].set_xticklabels([])
-        axes[r, 0].set_ylabel("Pearson r (95% CI)", fontsize=10)
-        axes[r, 0].annotate(score.capitalize(), xy=(0, 0.5), xycoords="axes fraction", xytext=(-62, 0),
+        axes[r, 0].annotate(score.capitalize(), xy=(0, 0.5), xycoords="axes fraction", xytext=(-58, 0),
                             textcoords="offset points", ha="right", va="center", rotation=90,
                             fontsize=15, fontweight="bold")
-    import matplotlib.lines as mlines
     tl = {t: ", ".join(m for m, _, tt in models if tt == t) for t in ("better", "worse")}
     h = [mlines.Line2D([], [], color=C_BETTER, marker="o", ms=9, ls="None", label=f"Better ({tl['better']})"),
          mlines.Line2D([], [], color=C_WORSE, marker="o", ms=9, ls="None", label=f"Worse ({tl['worse']})")]
-    fig.legend(handles=h, loc="lower center", ncol=2, frameon=False, fontsize=10,
-               bbox_to_anchor=(0.36 if with_gap else 0.5, 0))
-    if with_gap:
-        fig.text(0.985, 0.018, "Gap panel label: (within gap) − (final gap), * = 95% CI excl. 0", ha="right",
-                 va="bottom", fontsize=9, color="#444444")
-    fig.tight_layout(rect=(0.03, 0.06, 1, 1), h_pad=1.2, w_pad=1.2)
+    fig.legend(handles=h, loc="lower center", ncol=2, frameon=False, fontsize=10, bbox_to_anchor=(0.5, -0.005))
+    fig.text(0.5, 0.06, "Δ = Better − Worse within each family; bold * = paired scenario-bootstrap 95% CI excludes 0",
+             ha="center", va="bottom", fontsize=9, color="#444444")
+    fig.tight_layout(rect=(0.04, 0.095, 1, 1), h_pad=1.4, w_pad=1.6)
     fig.savefig(out, dpi=220)
     plt.close(fig)
     print(f"✅ saved: {out}")

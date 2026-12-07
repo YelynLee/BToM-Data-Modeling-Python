@@ -22,12 +22,12 @@ echo "== 1. Fig 5b: Check-GoBack (Present) 궤적 + 분기점"
 python analysis/plot_group_2x2.py --group 1 --n_boot "$NBOOT" --runs "${RUNS[@]}" \
     --out "$OUT/group1_trajectory_2x2.png"
 
-echo "== 2. Fig 6: 2x2 요약 지표, 대비, VPA (End-step 형식)"
+echo "== 2. Fig 6a (최종 판단, 증거 민감도, baseline), Fig 6b (시나리오 수준 VPA), 대비"
 python analysis/prefix_2x2.py --n_boot "$NBOOT" --runs "${RUNS[@]}" --out_dir "$OUT"
 
-echo "== 3. 증거 민감도 (전체 / 그룹 1 제외 검증)"
-python analysis/evidence_sensitivity.py --n_boot 1000 --runs "${RUNS[@]}" --out_dir "$OUT"
-python analysis/evidence_sensitivity.py --n_boot 1000 --runs "${RUNS[@]}" --out_dir "$OUT" \
+echo "== 3. 증거 민감도 5분위 곡선 (전체 / 그룹 1 제외 검증; 요약값은 2단계 metrics CSV)"
+python analysis/evidence_sensitivity.py --n_boot "$NBOOT" --runs "${RUNS[@]}" --out_dir "$OUT"
+python analysis/evidence_sensitivity.py --n_boot "$NBOOT" --runs "${RUNS[@]}" --out_dir "$OUT" \
     --groups 2,3,4,5,6,7 --tag _excl_group1
 
 echo "== 4. (참고) 구간별 증거 스텝 반응 (early / late) — 증거 민감도로 대체됨"
