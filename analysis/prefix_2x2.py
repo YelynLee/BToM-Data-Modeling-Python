@@ -5,10 +5,24 @@ Hindsight 모델 없이 (교수님 결정) BToM과 대안 레퍼런스 3개(True
 모든 모델에 같은 시나리오 리샘플을 적용 (paired scenario bootstrap, 층화 없음) -> 모델 간 차이와 2x2 대비의 CI.
 
 지표 (모델별; belief = 실행 평균 후 확률 정규화, desire = 원점수)
+  ── 보고하는 지표 (2026-12-07 정리) ──
+  final_human_r: 마지막 스텝(전체 궤적)의 판단과 사람 End-step 판단의 r (pooled 3 옵션)        -> Fig 6a
+  sensitivity  : 스텝 전환 x 옵션마다 sign(ΔBToM)·ΔLLM을 |ΔBToM|에 회귀한 기울기(절편 포함)    -> Fig 6a
+                 (1 = 증거에 비례해 BToM만큼 반응, 0 = 증거와 무관). update_gain과 거의 같은 값이라 이것으로 대체
+  baseline     : |ΔLLM|을 |ΔBToM|에 회귀한 절편 (증거가 없을 때도 움직이는 양)                    -> Fig 6a
+  vpa_*        : 모든 판단(시나리오 x 스텝 x 옵션)을 pooling한 VPA, 고유 adj. R² + β               -> Fig 6b
+  evpa_*       : 같은 VPA를 시나리오마다 가중치 합을 같게 (행 가중치 1/스텝 수)                        -> 강건성 확인
+  wvpa_*       : 시나리오 평균을 뺀 within VPA (스텝별 변화만). 그림 없음, 본문에 수치만 인용
+  ── 기록용 (계산은 하지만 보고하지 않음) ──
   level_r      : 단계별 판단(시나리오 x 스텝 x 옵션 pooled)과 BToM의 Pearson r
   rm_r         : 시나리오 내 평균을 뺀 뒤의 r (궤적 안에서의 변화가 BToM과 같은 모양인지), 옵션 평균
   update_r     : 연속 스텝 변화 Δ_t의 r (언제, 어느 방향으로 판단을 바꾸는지)
   vpa_unique_* : BToM / TrueBelief / NoCost / MotionHeuristic 고유 adjusted R² (0으로 자르지 않음), vpa_total
+                 (원점수: 시나리오 간 차이 포함)
+  update_gain  : ΔLLM을 ΔBToM에 원점 회귀한 기울기 (1 = BToM만큼 갱신, <1 = 덜 갱신)
+  update_ratio : 평균 |ΔLLM| / 평균 |ΔBToM| (방향과 무관한 움직임의 총량)
+  wvpa_*       : 같은 VPA를 시나리오 내 평균을 뺀 값으로 (within-trajectory). TrueBelief belief는 시나리오 안에서
+                 상수라 정의되지 않음(NaN). 단계별 변화를 무엇이 설명하는지를 보려면 이쪽
   mae          : |LLM − BToM| 평균 (시나리오 평균 후 평균)
   final_human_r: 마지막 스텝(전체 궤적)의 판단과 사람 End-step 판단의 r (pooled 3 옵션)
   final_btom_r : 마지막 스텝과 BToM End-step의 r
@@ -61,6 +75,20 @@ def resolve(path):
     return path
 
 
+def _wadj_r2(y, X, w, return_beta=False):
+    """가중 최소제곱 adjusted R² (n = Kish 유효 표본 수). β는 가중 표준화 계수."""
+    mw = lambda v: np.average(v, weights=w, axis=0)
+    yz = (y - mw(y)) / np.sqrt(mw((y - mw(y)) ** 2))
+    Xz = (X - mw(X)) / np.sqrt(mw((X - mw(X)) ** 2))
+    A = np.column_stack([np.ones(len(yz)), Xz]) * np.sqrt(w)[:, None]
+    beta, *_ = np.linalg.lstsq(A, yz * np.sqrt(w), rcond=None)
+    e = yz - np.column_stack([np.ones(len(yz)), Xz]) @ beta
+    r2 = 1 - np.sum(w * e ** 2) / np.sum(w * (yz - mw(yz)) ** 2)
+    n, k = w.sum() ** 2 / np.sum(w ** 2), X.shape[1]
+    adj = 1 - (1 - r2) * (n - 1) / (n - k - 1)
+    return (adj, beta[1:]) if return_beta else adj
+
+
 class Data:
     def __init__(self, rows, refs, human):
         self.rows = rows
@@ -87,6 +115,14 @@ class Data:
         return x - mean[self.sidx]
 
     @staticmethod
+    def _wfit(x, y, w):
+        """가중 최소제곱 (절편, 기울기)"""
+        ok = (w > 0) & ~np.isnan(x) & ~np.isnan(y)
+        x, y, w = x[ok], y[ok], w[ok]
+        X = np.c_[np.ones_like(x), x] * np.sqrt(w)[:, None]
+        return np.linalg.lstsq(X, y * np.sqrt(w), rcond=None)[0]
+
+    @staticmethod
     def _wr(x, y, w):
         ok = ~np.isnan(x) & ~np.isnan(y) & (w > 0)
         x, y, w = x[ok], y[ok], w[ok]
@@ -108,6 +144,15 @@ class Data:
             dy = y[has_prev] - y[self.prev[has_prev]]
             db = b[has_prev] - b[self.prev[has_prev]]
             out[f"{score}_update_r"] = self._wr(dy.ravel(), db.ravel(), W[has_prev].ravel())
+            # update 크기: gain = ΔLLM을 ΔBToM에 원점 회귀한 기울기 (방향이 맞는 만큼의 크기, 1 = BToM만큼),
+            #              ratio = 평균 |ΔLLM| / 평균 |ΔBToM| (방향과 무관한 움직임의 총량)
+            wu = W[has_prev].ravel()
+            out[f"{score}_update_gain"] = np.sum(wu * dy.ravel() * db.ravel()) / np.sum(wu * db.ravel() ** 2)
+            out[f"{score}_update_ratio"] = np.sum(wu * np.abs(dy).ravel()) / np.sum(wu * np.abs(db).ravel())
+            # 증거 민감도 (evidence_sensitivity.py와 같은 정의): 전환 x 옵션 단위, 절편 포함 가중 회귀
+            ad, sr = np.abs(db).ravel(), (np.sign(db) * dy).ravel()
+            out[f"{score}_sensitivity"] = self._wfit(ad, sr, wu)[1]
+            out[f"{score}_baseline"] = self._wfit(ad, np.abs(dy).ravel(), wu)[0]
             err = np.abs(y - b).mean(axis=1)
             e_sc = np.bincount(self.sidx, weights=err, minlength=self.n_s) / np.bincount(self.sidx, minlength=self.n_s)
             out[f"{score}_mae"] = np.average(e_sc, weights=sw) if sw.sum() > 0 else np.nan
@@ -121,10 +166,48 @@ class Data:
             names = [r for r, k in zip(REFS, keep) if k]
             yz = (yy - yy.mean()) / yy.std()
             Xz = (X[:, keep] - X[:, keep].mean(axis=0)) / X[:, keep].std(axis=0)
-            full = _adj_r2(yz, Xz)
+            full, beta = _adj_r2(yz, Xz, return_beta=True)
             out[f"{score}_vpa_total"] = full
+            for r_, b_ in zip(names, beta):          # 전체 모형의 표준화 계수 β
+                out[f"{score}_vpa_beta_{r_}"] = b_
             for i, r in enumerate(names):
                 out[f"{score}_vpa_unique_{r}"] = full - _adj_r2(yz, np.delete(Xz, i, axis=1))
+            # VPA (시나리오 내 평균 제거 = within-trajectory). 시나리오 안에서 상수인 레퍼런스(TrueBelief belief)는 빠짐
+            yc = np.column_stack([self._center(agg[:, k], rw) for k in range(sl.start, sl.stop)])[rep].ravel(order="F")
+            Xc = np.column_stack([np.column_stack([self._center(self.refs[r][:, k], rw) for k in range(sl.start, sl.stop)])
+                                  [rep].ravel(order="F") for r in REFS])
+            ok = ~np.isnan(yc) & ~np.isnan(Xc).any(axis=1)
+            yc, Xc = yc[ok], Xc[ok]
+            keep = Xc.std(axis=0) > 1e-6
+            names = [r for r, k in zip(REFS, keep) if k]
+            yz = (yc - yc.mean()) / yc.std()
+            Xz = (Xc[:, keep] - Xc[:, keep].mean(axis=0)) / Xc[:, keep].std(axis=0)
+            full, beta = _adj_r2(yz, Xz, return_beta=True)
+            out[f"{score}_wvpa_total"] = full
+            for r_, b_ in zip(names, beta):          # 전체 모형의 표준화 계수 β
+                out[f"{score}_wvpa_beta_{r_}"] = b_
+            for r in REFS:
+                out[f"{score}_wvpa_unique_{r}"] = np.nan
+            for i, r in enumerate(names):
+                out[f"{score}_wvpa_unique_{r}"] = full - _adj_r2(yz, np.delete(Xz, i, axis=1))
+            # 강건성: raw VPA와 같은 행(시나리오 x 스텝 x 옵션)이되 시나리오마다 가중치 합을 같게 (행 가중치 1/스텝 수).
+            # 스텝이 많은 시나리오가 회귀를 좌우하지 않는지 확인용 (evpa)
+            cnt = np.bincount(self.sidx, minlength=self.n_s).astype(float)
+            w_row = rw / cnt[self.sidx]
+            ne = sl.stop - sl.start
+            ye = agg[:, sl].ravel(order="F")
+            Xe = np.column_stack([self.refs[r][:, sl].ravel(order="F") for r in REFS])
+            we = np.tile(w_row, ne)
+            ok = ~np.isnan(ye) & ~np.isnan(Xe).any(axis=1) & (we > 0)
+            ye, Xe, we = ye[ok], Xe[ok], we[ok]
+            keep = Xe.std(axis=0) > 1e-9
+            names = [r for r, k in zip(REFS, keep) if k]
+            full, beta = _wadj_r2(ye, Xe[:, keep], we, return_beta=True)
+            out[f"{score}_evpa_total"] = full
+            for r_, b_ in zip(names, beta):
+                out[f"{score}_evpa_beta_{r_}"] = b_
+            for i, r in enumerate(names):
+                out[f"{score}_evpa_unique_{r}"] = full - _wadj_r2(ye, np.delete(Xe[:, keep], i, axis=1), we)
             # 마지막 스텝 vs 사람 / BToM End-step
             fl = agg[self.last][:, sl]
             Ws = np.repeat(sw[:, None].astype(float), 3, axis=1).ravel()
@@ -234,12 +317,17 @@ def main():
     tab.to_csv(os.path.join(args.out_dir, "prefix_2x2_metrics_table.csv"))
     ctab.to_csv(os.path.join(args.out_dir, "prefix_2x2_contrasts_table.csv"))
 
-    plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary.png"))
-    plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary_with_update.png"), with_update=True)
-    plot_vpa(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"))
+    # Fig 6a: 최종 판단 + 증거 민감도 + baseline (계열별 Better − Worse 차이를 패널 안에 표기)
+    plot_summary(per_model, models, os.path.join(args.out_dir, "prefix_2x2_summary.png"), con=con)
+    # Fig 6b: 모든 판단을 pooling한 VPA (모델별 행, End-step VPA와 같은 서식)
+    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa.png"), "vpa", xmax=0.4)
+    # 부록: Better − Worse 차이 (dumbbell + Δ 패널)
+    plot_vpa_dumbbell(per_model, con, models, os.path.join(args.out_dir, "prefix_2x2_vpa_dumbbell.png"), "vpa")
+    # 강건성: 시나리오 가중치를 같게 한 VPA
+    plot_vpa_rows(per_model, models, os.path.join(args.out_dir, "prefix_2x2_vpa_equal_weight.png"), "evpa", xmax=0.4)
 
 
-def _dot_panel(ax, per_model, models, metric, ylim=None):
+def _dot_panel(ax, per_model, models, metric, ylim=None, fmt="{:.2f}"):
     fams = list(dict.fromkeys(f for _, f, _ in models))
     for i, f in enumerate(fams):
         for tier, dx in (("better", -0.15), ("worse", 0.15)):
@@ -248,8 +336,9 @@ def _dot_panel(ax, per_model, models, metric, ylim=None):
             c = C_BETTER if tier == "better" else C_WORSE
             ax.errorbar(i + dx, r.value, yerr=[[r.value - r.ci_low], [r.ci_high - r.value]], fmt="o", color=c,
                         ms=10, capsize=4, lw=2, mec="white", mew=1.2, zorder=3)
-            ax.text(i + dx + (0.09 if tier == "worse" else -0.09), r.value, f"{r.value:.2f}", fontsize=9,
-                    va="center", ha="left" if tier == "worse" else "right", color="#333333")
+            ax.text(i + dx + (0.09 if tier == "worse" else -0.09), r.value, fmt.format(r.value), fontsize=9,
+                    va="center", ha="left" if tier == "worse" else "right", color="#333333",
+                    bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.85), zorder=4)
     ax.set_xticks(range(len(fams)))
     ax.set_xticklabels(fams, fontsize=11)
     ax.set_xlim(-0.55, len(fams) - 0.4)
@@ -261,77 +350,278 @@ def _dot_panel(ax, per_model, models, metric, ylim=None):
         ax.spines[s].set_visible(False)
 
 
-SUMMARY_COLS = [("final_human_r", "Final step\nvs Human"), ("level_r", "Step-wise\nvs BToM"),
-                ("rm_r", "Within-trajectory\nvs BToM")]
-UPDATE_COL = ("update_r", "Step-to-step update\nvs BToM")
+SUMMARY_COLS = [("final_human_r", "Final step vs Human", "Pearson r"),
+                ("sensitivity", "Evidence sensitivity", "Slope (1 = BToM)"),
+                ("baseline", "Movement without evidence", None)]
+BASE_UNIT = {"desire": "Rating units", "belief": "Probability units"}
 
 
-def plot_summary(per_model, models, out, with_update=False):
-    cols = SUMMARY_COLS + ([UPDATE_COL] if with_update else [])
-    nc = len(cols)
-    fig, axes = plt.subplots(2, nc, figsize=(2.9 * nc + 1.0, 5.6), sharey=True, squeeze=False)
+def _gap_labels(ax, con, models, metric):
+    """각 계열 점 쌍 위에 Better − Worse 차이와 95% CI 밖이면 * 표기."""
+    fams = list(dict.fromkeys(f for _, f, _ in models))
+    lo, hi = ax.get_ylim()
+    for i, f in enumerate(fams):
+        r = con[(con.metric == metric) & (con.contrast == f"gap_{f}")].iloc[0]
+        sig = "*" if (r.ci_low > 0 or r.ci_high < 0) else ""
+        ax.text(i, hi - 0.03 * (hi - lo), f"Δ {r.value:+.2f}{sig}", ha="center", va="top", fontsize=9.5,
+                fontweight="bold" if sig else "normal", color="#222222" if sig else "#777777")
+
+
+def plot_summary(per_model, models, out, con=None):
+    """Fig 6a: 열 = 최종 판단 vs 사람 / 증거 민감도 / 증거 없는 움직임(baseline), 행 = Desire / Belief.
+    계열마다 Better(초록)와 Worse(자홍) 점 + 95% CI, 위에 Better − Worse 차이(Δ, * = 95% CI가 0 밖)."""
+    import matplotlib.lines as mlines
+    nc = len(SUMMARY_COLS)
+    fig, axes = plt.subplots(2, nc, figsize=(3.3 * nc + 1.0, 6.0), squeeze=False)
     for r, score in enumerate(("desire", "belief")):          # desire 먼저 (논문 순서)
-        for c, (k, t) in enumerate(cols):
+        for c, (k, title, ylab) in enumerate(SUMMARY_COLS):
             ax = axes[r, c]
-            _dot_panel(ax, per_model, models, f"{score}_{k}", (0, 1))
+            met = f"{score}_{k}"
+            sub = per_model[per_model.metric == met]
+            top, bot = sub.ci_high.max(), min(0.0, sub.ci_low.min())
+            if k == "final_human_r":
+                ylim = (0, 1.08)
+            elif k == "sensitivity":
+                ylim = (bot - 0.05 * (bot < 0), max(1.1, top) * 1.12)
+            else:
+                ylim = (0, top * 1.25)
+            fmt = "{:.3f}" if (k == "baseline" and score == "belief") else "{:.2f}"
+            _dot_panel(ax, per_model, models, met, ylim, fmt)
+            if k == "sensitivity":
+                ax.axhline(1, color="#555555", lw=1, ls="--", zorder=1)
+                ax.text(ax.get_xlim()[1], 1.01, "BToM", ha="right", va="bottom", fontsize=8.5, color="#555555")
+            if con is not None:
+                _gap_labels(ax, con, models, met)
+            ax.set_ylabel(ylab or BASE_UNIT[score], fontsize=9.5)
             if r == 0:
-                ax.set_title(t, fontsize=12.5, fontweight="bold", pad=10)
-            if r == 0:
+                ax.set_title(title, fontsize=12, fontweight="bold", pad=10)
                 ax.set_xticklabels([])
-        axes[r, 0].set_ylabel("Pearson r (95% CI)", fontsize=10)
-        axes[r, 0].annotate(score.capitalize(), xy=(0, 0.5), xycoords="axes fraction", xytext=(-62, 0),
+        axes[r, 0].annotate(score.capitalize(), xy=(0, 0.5), xycoords="axes fraction", xytext=(-58, 0),
                             textcoords="offset points", ha="right", va="center", rotation=90,
                             fontsize=15, fontweight="bold")
-    import matplotlib.lines as mlines
     tl = {t: ", ".join(m for m, _, tt in models if tt == t) for t in ("better", "worse")}
     h = [mlines.Line2D([], [], color=C_BETTER, marker="o", ms=9, ls="None", label=f"Better ({tl['better']})"),
          mlines.Line2D([], [], color=C_WORSE, marker="o", ms=9, ls="None", label=f"Worse ({tl['worse']})")]
-    fig.legend(handles=h, loc="lower center", ncol=2, frameon=False, fontsize=10.5)
-    fig.tight_layout(rect=(0.03, 0.06, 1, 1), h_pad=1.2, w_pad=1.0)
+    fig.legend(handles=h, loc="lower center", ncol=2, frameon=False, fontsize=10, bbox_to_anchor=(0.5, -0.005))
+    fig.text(0.5, 0.06, "Δ = Better − Worse within each family; bold * = paired scenario-bootstrap 95% CI excludes 0",
+             ha="center", va="bottom", fontsize=9, color="#444444")
+    fig.tight_layout(rect=(0.04, 0.095, 1, 1), h_pad=1.4, w_pad=1.6)
     fig.savefig(out, dpi=220)
     plt.close(fig)
     print(f"✅ saved: {out}")
 
 
-def plot_vpa(per_model, models, out):
-    colors = {"btom": "#E0A93B", "truebelief": "#6AA9C9", "nocost": "#8FBF7F", "motionheuristic": "#B8969A"}
-    labs = [m[0] for m in models]
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4.6), sharey=True)
-    w = 0.2
-    for ax, score in zip(axes, ("desire", "belief")):          # desire 먼저 (논문 순서)
-        for j, r in enumerate(REFS):
-            for i, lab in enumerate(labs):
-                row = per_model[(per_model.model == lab) & (per_model.metric == f"{score}_vpa_unique_{r}")]
-                if row.empty:
-                    continue
-                row = row.iloc[0]
-                x = j + (i - 1.5) * w
-                tier = models[i][2]
-                ax.bar(x, row.value, w * 0.9, color=colors[r], edgecolor=C_BETTER if tier == "better" else C_WORSE,
-                       lw=1.6, hatch=None if models[i][1] == models[0][1] else "///")
-                ax.errorbar(x, row.value, yerr=[[row.value - row.ci_low], [row.ci_high - row.value]], color="#333333",
-                            lw=1, capsize=2)
-        ax.set_xticks(range(len(REFS)))
-        ax.set_xticklabels([REF_NAMES[r] for r in REFS])
-        ax.axhline(0, color="#333333", lw=0.8)
-        ax.set_title(f"{score.capitalize()}: unique adjusted R²", fontsize=10)
-        ax.grid(axis="y", color="#EEEEEE", lw=0.6)
-        for s in ("top", "right"):
-            ax.spines[s].set_visible(False)
-    axes[0].set_ylabel("Unique adj. R² (95% CI)")
-    import matplotlib.patches as mpatches
-    f0 = models[0][1]
-    f1 = [f for _, f, _ in models if f != f0][0]
-    h = [mpatches.Patch(facecolor="#CCCCCC", edgecolor="#555555", label=f"{f0} (solid)"),
-         mpatches.Patch(facecolor="#CCCCCC", edgecolor="#555555", hatch="///", label=f"{f1} (hatched)")]
-    h += [mpatches.Patch(facecolor="white", edgecolor=C_BETTER, lw=1.6, label="Better (outline)"),
-          mpatches.Patch(facecolor="white", edgecolor=C_WORSE, lw=1.6, label="Worse (outline)")]
-    fig.legend(handles=h, loc="lower center", ncol=6, frameon=False, fontsize=8.5)
-    fig.suptitle("Prefix-step VPA (bars in order: " + ", ".join(labs) + ")", fontsize=11)
-    fig.tight_layout(rect=(0, 0.07, 1, 0.94))
-    fig.savefig(out, dpi=200)
+def plot_vpa(per_model, models, out, prefix="vpa", title=None, show_beta=False, show_total=False, label_all=False):
+    """End-step VPA(vpa_plot.draw_vpa)와 같은 구성: 가로 막대, 행 = 계열, 열 = Desire / Belief.
+    한 행 안에서 레퍼런스마다 Better(실선 테두리, 진한 채움)와 Worse(점선 테두리, 옅은 채움) 막대를 나란히.
+    막대 끝 = 95% 시나리오 bootstrap CI, 숫자 = 고유 adj. R² (%; 기본은 각 모델의 최대 막대만).
+    show_beta / show_total: 전체 모형 β와 total adj. R² 표시 (기본 끔; 수치는 metrics CSV에 있음).
+    각 모델에서 고유 R²가 가장 큰 막대는 테두리를 굵게. 색은 End-step과 같은 COLOR_MAP."""
+    from analysis.vpa_plot import COLOR_MAP, REF_NAMES as VREF
+    from matplotlib.patches import Patch
+    fams = list(dict.fromkeys(f for _, f, _ in models))
+    tiers = {f: {t: lab for lab, ff, t in models if ff == f} for f in fams}
+    dims = ["desire", "belief"]
+
+    def get(lab, met):
+        r = per_model[(per_model.model == lab) & (per_model.metric == met)]
+        return (r.value.iloc[0], r.ci_low.iloc[0], r.ci_high.iloc[0]) if len(r) else (np.nan, np.nan, np.nan)
+
+    hi_all = [get(lab, f"{d}_{prefix}_unique_{r}")[2] for lab, _, _ in models for d in dims for r in REFS]
+    hi_all = [v for v in hi_all if np.isfinite(v)]
+    xmax = max(0.5, max(hi_all) + 0.12) if hi_all else 0.5
+    n_ref = len(REFS)
+    bar_h, pair_gap, ref_gap = 0.062, 0.07, 0.24           # 얇은 막대; 레퍼런스 묶음 사이 여백 = ref_gap − 2·pair_gap
+    row_h = n_ref * ref_gap + 0.25
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 1.0 + 3.0 * len(fams)))
+    for d, (ax, dim) in enumerate(zip(axes, dims)):
+        for fi, f in enumerate(fams):
+            y_row = (len(fams) - 1 - fi) * row_h
+            best = {}
+            for t in ("better", "worse"):
+                vals = {r: get(tiers[f][t], f"{dim}_{prefix}_unique_{r}")[0] for r in REFS}
+                vals = {k: v for k, v in vals.items() if np.isfinite(v)}
+                best[t] = max(vals, key=vals.get) if vals else None
+            for j, r in enumerate(REFS):
+                y_ref = y_row + ((n_ref - 1) / 2 - j) * ref_gap
+                for t, off in (("better", pair_gap / 2), ("worse", -pair_gap / 2)):
+                    lab = tiers[f][t]
+                    e, lo, hi = get(lab, f"{dim}_{prefix}_unique_{r}")
+                    y = y_ref + off
+                    if not np.isfinite(e):
+                        ax.text(0.005, y, "n/a", va="center", fontsize=7, color="#888888", style="italic")
+                        continue
+                    is_max = (r == best[t] and e > 0)
+                    ax.barh(y, max(e, 0), height=bar_h, color=COLOR_MAP[r], alpha=0.95 if t == "better" else 0.38,
+                            edgecolor="#222222", linewidth=1.4 if is_max else 0.8,
+                            linestyle="-" if t == "better" else (0, (2.5, 1.5)), zorder=3)
+                    xt = max(e, 0)
+                    if np.isfinite(lo):
+                        ax.plot([max(lo, 0), max(hi, 0)], [y, y], color="#222222", lw=0.8, zorder=4)
+                        xt = max(xt, hi)
+                    if is_max or (label_all and e >= 0.01):      # 기본: 각 모델의 최대 막대만 % 표시
+                        ax.text(xt + 0.006, y, f"{e * 100:.1f}%", va="center", fontsize=8.2 if is_max else 7,
+                                color="#000000" if is_max else "#333333")
+                    bv = get(lab, f"{dim}_{prefix}_beta_{r}")[0]
+                    if show_beta and np.isfinite(bv):
+                        ax.text(1.02, y, f"β {bv:+.2f}", transform=ax.get_yaxis_transform(), va="center",
+                                fontsize=7.4 if is_max else 6.8, color="#C0392B" if bv < 0 else ("#222222" if is_max else "#555555"))
+            top = y_row + (n_ref / 2) * ref_gap + 0.02
+            tb = get(tiers[f]["better"], f"{dim}_{prefix}_total")[0]
+            tw = get(tiers[f]["worse"], f"{dim}_{prefix}_total")[0]
+            if show_total:
+                ax.text(xmax, top - 0.06, f"total adj. R²  {tiers[f]['better']} {tb:.2f} · {tiers[f]['worse']} {tw:.2f}",
+                        ha="right", va="bottom", fontsize=7.5, color="#666666", style="italic")
+            if fi < len(fams) - 1:
+                ax.axhline(y_row - row_h / 2 + 0.02, color="#DDDDDD", lw=0.8)
+        ax.set_ylim(-row_h / 2 - 0.02, (len(fams) - 0.5) * row_h)
+        ax.set_xlim(0, xmax)
+        ticks = np.arange(0, xmax + 1e-9, 0.1)
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([f"{v:.1f}" for v in ticks], fontsize=9)
+        ax.grid(axis="x", linestyle="--", alpha=0.5)
+        for s_ in ("top", "right"):
+            ax.spines[s_].set_visible(False)
+        ax.set_title(dim.capitalize(), fontsize=16, fontweight="bold", pad=10)
+        ax.set_xlabel("Unique adjusted $R^2$", fontsize=12)
+        if d == 0:
+            ax.set_yticks([(len(fams) - 1 - fi) * row_h for fi in range(len(fams))])
+            ax.set_yticklabels([f"{f}\n{tiers[f]['better']}\nvs {tiers[f]['worse']}" for f in fams], fontsize=11,
+                               fontweight="bold", bbox=dict(boxstyle="round,pad=0.35", fc="#F2F2F2", ec="#999999"))
+            ax.tick_params(axis="y", length=0, pad=10)
+        else:
+            ax.set_yticks([])
+    h = [Patch(facecolor=COLOR_MAP[r], edgecolor="none", label=VREF[r]) for r in REFS]
+    h += [Patch(facecolor="#AAAAAA", alpha=0.95, edgecolor="#222222", linewidth=1.2, label="Better (solid)"),
+          Patch(facecolor="#AAAAAA", alpha=0.38, edgecolor="#222222", linewidth=1.2, linestyle=(0, (2.5, 1.5)),
+                label="Worse (dashed)")]
+    fig.tight_layout(rect=(0, 0.03, 1, 0.88))
+    fig.legend(handles=h, loc="upper center", bbox_to_anchor=(0.5, 0.955), ncol=len(h), fontsize=10, frameon=True,
+               edgecolor="#CCCCCC")
+    fig.text(0.5, 0.0, "bar = unique adjusted R² (95% scenario-bootstrap CI); dark outline and label = largest unique R² "
+             "for that model", ha="center", fontsize=8, color="#666666")
+    if title:
+        fig.suptitle(title, fontsize=12, y=0.995)
+    fig.savefig(out, dpi=250, bbox_inches="tight")
     plt.close(fig)
     print(f"✅ saved: {out}")
+
+
+def plot_vpa_dumbbell(per_model, con, models, out, prefix="vpa", title=None):
+    """Better vs Worse 차이를 직접 보는 VPA 그림.
+    각 차원마다 [dumbbell | Δ] 두 패널. dumbbell: 레퍼런스별 Better(채운 원) – Worse(빈 원)를 선으로 이음.
+    Δ: Better − Worse 고유 adj. R² (paired 시나리오 bootstrap 95% CI, * = CI가 0 제외). 행 = 계열 × 레퍼런스."""
+    from analysis.vpa_plot import COLOR_MAP, REF_NAMES as VREF
+    fams = list(dict.fromkeys(f for _, f, _ in models))
+    tiers = {f: {t: lab for lab, ff, t in models if ff == f} for f in fams}
+
+    def get(lab, met):
+        r = per_model[(per_model.model == lab) & (per_model.metric == met)]
+        return (r.value.iloc[0], r.ci_low.iloc[0], r.ci_high.iloc[0]) if len(r) else (np.nan,) * 3
+
+    def gap(f, met):
+        r = con[(con.metric == met) & (con.contrast == f"gap_{f}")]
+        return (r.value.iloc[0], r.ci_low.iloc[0], r.ci_high.iloc[0], r.p_boot.iloc[0]) if len(r) else (np.nan,) * 4
+
+    ys, ylab, y = {}, [], 0.0
+    for f in fams:
+        for r in REFS:
+            ys[(f, r)] = y
+            ylab.append((y, VREF[r]))
+            y -= 1
+        y -= 0.8                                           # 계열 사이 여백
+    fig = plt.figure(figsize=(13, 0.62 * len(ys) + 2.0))
+    gs = fig.add_gridspec(1, 4, width_ratios=[1.35, 0.75, 1.35, 0.75], wspace=0.12)
+    for d, dim in enumerate(("desire", "belief")):
+        ax, axd = fig.add_subplot(gs[0, 2 * d]), fig.add_subplot(gs[0, 2 * d + 1])
+        for f in fams:
+            for r in REFS:
+                yy = ys[(f, r)]
+                b = get(tiers[f]["better"], f"{dim}_{prefix}_unique_{r}")
+                w = get(tiers[f]["worse"], f"{dim}_{prefix}_unique_{r}")
+                if not (np.isfinite(b[0]) and np.isfinite(w[0])):
+                    ax.text(0.005, yy, "n/a", va="center", fontsize=8, color="#888888", style="italic")
+                    continue
+                c = COLOR_MAP[r]
+                ax.plot([w[0], b[0]], [yy, yy], color=c, lw=3, alpha=0.45, zorder=2, solid_capstyle="round")
+                for (e, lo, hi), filled, dy in ((b, True, 0.13), (w, False, -0.13)):
+                    ax.plot([lo, hi], [yy + dy] * 2, color=c, lw=1.0, alpha=0.8, zorder=2)
+                    ax.plot(e, yy + dy, "o", ms=9, mfc=c if filled else "white", mec=c, mew=1.8, zorder=3)
+                g = gap(f, f"{dim}_{prefix}_unique_{r}")
+                col = c if g[3] < 0.05 else "#BBBBBB"
+                axd.plot([g[1], g[2]], [yy, yy], color=col, lw=2, zorder=2)
+                axd.plot(g[0], yy, "D", ms=7, color=col, mec="white", mew=0.8, zorder=3)
+                axd.text(0.98, yy, f"{g[0]:+.2f}{'*' if g[3] < 0.05 else ''}", transform=axd.get_yaxis_transform(),
+                         ha="right", va="center", fontsize=8.8 if g[3] < 0.05 else 8.2,
+                         color="#111111" if g[3] < 0.05 else "#999999")
+        for a in (ax, axd):
+            for f in fams[1:]:
+                a.axhline(ys[(f, REFS[0])] + 0.9, color="#DDDDDD", lw=0.8)
+            a.set_ylim(min(ys.values()) - 0.7, 0.7)
+            a.grid(axis="x", linestyle="--", alpha=0.5)
+            for s_ in ("top", "right"):
+                a.spines[s_].set_visible(False)
+            a.set_yticks([])
+        axd.axvline(0, color="#333333", lw=0.9)
+        lim = max(abs(v) for f in fams for r in REFS
+                  for v in gap(f, f"{dim}_{prefix}_unique_{r}")[1:3] if np.isfinite(v)) + 0.03
+        axd.set_xlim(-lim, lim * 1.9)                      # 오른쪽에 Δ 숫자 자리
+        ax.set_xlim(-0.01, max(0.3, ax.get_xlim()[1]))
+        ax.set_xlabel("Unique adjusted $R^2$", fontsize=11)
+        axd.set_xlabel("Better − Worse", fontsize=11)
+        ax.set_title(dim.capitalize(), fontsize=15, fontweight="bold", loc="left", pad=10)
+        axd.set_title("Δ (95% CI)", fontsize=10.5, pad=10)
+        if d == 0:
+            ax.set_yticks([v for v, _ in ylab])
+            ax.set_yticklabels([t for _, t in ylab], fontsize=10)
+            ax.tick_params(axis="y", length=0)
+            for f in fams:
+                top = ys[(f, REFS[0])]
+                ax.annotate(f"{f}\n{tiers[f]['better']} ● vs {tiers[f]['worse']} ○", xy=(0, top + 0.55),
+                            xycoords=("axes fraction", "data"), xytext=(-8, 0), textcoords="offset points",
+                            ha="right", va="center", fontsize=10.5, fontweight="bold")
+    import matplotlib.lines as mlines
+    h = [mlines.Line2D([], [], marker="o", ls="None", ms=9, mfc="#777777", mec="#777777", label="Better"),
+         mlines.Line2D([], [], marker="o", ls="None", ms=9, mfc="white", mec="#777777", mew=1.8, label="Worse"),
+         mlines.Line2D([], [], marker="D", ls="None", ms=7, color="#777777", label="Δ, CI excl. 0 (*)"),
+         mlines.Line2D([], [], marker="D", ls="None", ms=7, color="#BBBBBB", label="Δ, n.s.")]
+    fig.legend(handles=h, loc="upper center", ncol=4, frameon=False, fontsize=10, bbox_to_anchor=(0.5, 1.0))
+    if title:
+        fig.suptitle(title, fontsize=12, y=1.04)
+    fig.savefig(out, dpi=250, bbox_inches="tight")
+    plt.close(fig)
+    print(f"✅ saved: {out}")
+
+
+def plot_vpa_rows(per_model, models, out, prefix="vpa", order=None, title=None, xmax=None):
+    """End-step VPA(vpa_plot.draw_vpa)와 같은 그림: 행 = 모델 하나씩 (기본 순서: 계열별 Better, Worse).
+    Better / Worse 묶음 없음. 숫자 표시와 β / total 생략도 End-step과 같음."""
+    from analysis.vpa_plot import draw_vpa
+    names = {"Opus": "Claude-4.6-Opus", "Sonnet": "Claude-4.6-Sonnet",
+             "Gemini-Pro": "Gemini-2.5-Pro", "Gemini-Flash": "Gemini-2.5-Flash"}
+    if order is None:
+        fams = list(dict.fromkeys(f for _, f, _ in models))
+        order = [lab for f in fams for t in ("better", "worse") for lab, ff, tt in models if ff == f and tt == t]
+
+    def tri(lab, met):
+        r = per_model[(per_model.model == lab) & (per_model.metric == met)]
+        return (r.value.iloc[0], r.ci_low.iloc[0], r.ci_high.iloc[0]) if len(r) else (np.nan,) * 3
+
+    rows = []
+    for lab in order:
+        res = {}
+        for dim, col in (("desire", "Desire"), ("belief", "Belief")):
+            u = {r: tri(lab, f"{dim}_{prefix}_unique_{r}") for r in REFS}
+            res[col] = {"total": tri(lab, f"{dim}_{prefix}_total"),
+                        "unique": {r: v for r, v in u.items() if np.isfinite(v[0])},
+                        "beta": {r: (tri(lab, f"{dim}_{prefix}_beta_{r}")[0], np.nan, np.nan) for r in REFS}}
+        rows.append((names.get(lab, lab), res))
+    hi = [v[2] for _, res in rows for r in res.values() for v in r["unique"].values() if np.isfinite(v[2])]
+    strict = xmax is not None                # 직접 준 xmax는 그대로 씀 (draw_vpa의 자동 확장 끔)
+    if xmax is None:                         # CI 상단을 덮는 가장 작은 0.1 단위
+        xmax = max(0.3, np.ceil(max(hi) * 10 - 1e-9) / 10) if hi else 0.5
+    draw_vpa(rows, out, predictors={"Desire": REFS, "Belief": REFS}, blocks=1, title=title, xmax=xmax,
+             strict_xmax=strict, legend_refs=list(REFS))
 
 
 if __name__ == "__main__":
